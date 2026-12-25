@@ -1,12 +1,18 @@
 {
   "manifest_version": 3,
-  "name": "星屿书签导出",
-  "version": "1.0.0",
-  "description": "一键导出当前页面书签或全部 Chrome 书签为 JSON",
-  "permissions": ["bookmarks", "downloads", "tabs"],
+  "name": "星屿书签",
+  "version": "2.0.0",
+  "minimum_chrome_version": "116",
+  "description": "点击图标打开星屿，在本机管理书签，支持从 Chrome 导入和导出备份。",
+  "permissions": ["bookmarks", "storage", "activeTab"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+  },
   "action": {
-    "default_title": "星屿书签导出",
-    "default_popup": "popup.html",
+    "default_title": "打开星屿书签",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",

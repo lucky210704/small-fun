@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN" data-astra="xy-4df920de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#090d22">
+<meta name="referrer" content="no-referrer">
+<title>星屿 · 我的书签</title>
+<link rel="icon" href="icons/icon48.png">
+<link rel="stylesheet" href="bookmark.css">
+</head>
+<body inert>
+<div class="panorama" aria-hidden="true"><div class="sky"></div><canvas id="space"></canvas><div class="mist"></div></div>
+<div class="dust" aria-hidden="true"></div>
+<canvas id="light" aria-hidden="true"></canvas>
+<header id="top">
+  <button class="brand" data-act="home" aria-label="星屿首页">
+    <svg viewBox="0 0 52 52" width="46" height="46" fill="none" aria-hidden="true">
+      <defs><linearGradient id="mark" x1=".2" x2=".8" y1="0" y2="1"><stop stop-color="#a6fffe"/><stop offset=".5" stop-color="#b4caff"/><stop offset="1" stop-color="#d9a5ff"/></linearGradient></defs>
+      <g stroke="url(#mark)"><ellipse cx="26" cy="26" rx="27" ry="9" transform="rotate(-36 26 26)" stroke-width="1.35"/><circle cx="26" cy="26" r="18" stroke-width=".8" opacity=".67"/></g>
+      <path d="M26 1.5C28 19 30 23 46 26C30 28.5 28 33 26 50.5C23.5 33 22 28.5 6 26C22 23 23.5 19 26 1.5Z" fill="url(#mark)"/>
+      <path d="M26 12 28 24 36 26 28 28 26 40 24 28 16 26 24 24Z" fill="white"/><circle cx="42" cy="9" r="2.2" fill="#fff"/>
+    </svg>
+    <strong>星屿</strong><span>ASTRA</span>
+  </button>
+  <div class="actions">
+    <button data-act="export" id="status"><i></i><span>正在加载</span></button>
+    <span class="split"></span>
+    <div class="transfer">
+      <button data-act="import" title="导入书签" aria-label="导入书签"><i data-icon="download"></i><span>导入</span></button>
+      <button data-act="export" title="导出书签" aria-label="导出书签"><i data-icon="upload"></i><span>导出</span></button>
+    </div>
+    <button class="tool" id="motion" data-act="motion" data-icon="magic" title="星空动效"></button>
+    <button class="tool" data-act="settings" data-icon="settings" title="外观与设置"></button>
+    <button class="primary" data-act="add" aria-label="添加书签"><i data-icon="plus"></i><span>添加书签</span></button>
+  </div>
+</header>
+<section id="hero" aria-label="时间和搜索">
+  <div id="almanac" title="点击召唤流星雨">
+    <time id="clock"></time>
+    <div class="today"><b></b><span id="date"></span><b></b></div>
+  </div>
+  <div id="searchbar" role="search">
+    <i data-icon="search"></i>
+    <input type="search" id="query" aria-label="搜索书签、网址或文件夹" placeholder="搜索书签、网址或文件夹" autocomplete="off" spellcheck="false" autocapitalize="off">
+    <kbd id="shortcut">⌘ K</kbd>
+    <button data-act="clear" data-icon="close" title="清空搜索" hidden></button>
+  </div>
+</section>
+<div id="shade" data-act="closeNav" hidden></div>
+<div class="library">
+  <aside id="nav" aria-label="书签导航">
+    <header><span>书签导航</span><button data-act="closeNav" class="tool" data-icon="close" title="关闭导航"></button></header>
+    <nav id="shortcuts"></nav>
+    <div class="folderTitle">
+      <span>文件夹</span>
+      <button class="mini" id="batchFolders" data-act="batchFolders" aria-label="批量删除文件夹" hidden>批量删除</button>
+      <button class="mini" title="新建文件夹" data-act="newFolder" data-icon="plus"></button>
+    </div>
+    <nav id="tree"></nav>
+  </aside>
+  <main>
+    <div class="bar">
+      <button class="mobileNav tool" data-act="openNav" data-icon="panel" title="书签导航"></button>
+      <h1 id="heading"></h1><span class="total" id="count"></span>
+      <div class="controls">
+        <button class="pickMode" id="selectBtn" data-act="selectMode" title="批量选择"><i data-icon="pick"></i><span>选择</span></button>
+        <button class="sort" data-act="sort" aria-haspopup="true"><i data-icon="sort"></i><span id="sortName"></span><i data-icon="down"></i></button>
+        <button id="cardEffects" data-act="cardEffects" aria-label="3D 卡片设置" aria-haspopup="dialog" title="3D 卡片设置" hidden><i data-icon="cube"></i>3D</button>
+        <div class="view">
+          <button data-act="grid" data-icon="grid" title="卡片视图"></button>
+          <button data-act="list" data-icon="list" title="列表视图"></button>
+        </div>
+      </div>
+      <div class="batch" id="batch" hidden>
+        <span class="pickedCount" id="pickedCount">已选 0</span>
+        <button type="button" data-act="selectAll" id="selectAllBtn">全选</button>
+        <button type="button" class="danger" data-act="deletePicked" id="deletePickedBtn" disabled>删除所选</button>
+        <button type="button" data-act="cancelSelect">完成</button>
+      </div>
+    </div>
+    <div id="groups"></div>
+  </main>
+</div>
+<button class="tool" id="back" title="回到顶部" data-act="back" data-icon="up" hidden></button>
+<div id="pop" hidden></div>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+<dialog id="modal" aria-labelledby="dialogTitle"></dialog>
+<input id="importFile" type="file" accept=".json,.html,.htm,application/json,text/html" hidden>
+<noscript>请启用 JavaScript 后重新打开星屿书签。</noscript>
+<script id="data" type="application/json">{"format":1,"id":"xy-4df920de","rev":0,"items":[],"folders":[{"id":"g1","name":"书签栏","p":""}],"icons":[],"prefs":{"theme":0,"view":"grid","sort":"hand","closed":[]}}</script>
+<script src="chrome-bookmarks.js"></script>
+<script src="bookmark.js"></script>
+</body>
+</html>
