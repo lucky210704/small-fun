@@ -13,6 +13,7 @@
 :root[data-theme="2"] {--angle:47deg;--accent:#ffafe6;--tint:235,134,207;--ice:#debbff;--bg:#13091e;--card:#26152f}
 * {box-sizing:border-box}
 body {margin:0;isolation:isolate;min-height:100vh;padding-bottom:70px}
+body[inert]>:not(noscript) {visibility:hidden}
 [hidden] {display:none!important}
 button,input,select {color:inherit;font:inherit;background:none;border:none;outline:none;margin:0;padding:0;min-width:0}
 button,a {cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
@@ -61,6 +62,7 @@ h1,h2,h3,p {margin:0}
 .split {height:17px;width:1px;background:#e7e8ff42;margin:0 8px}
 .tool {width:38px;height:38px;border-radius:50%;color:#f1f6ff}
 .actions .tool {background:#12193657;border:1px solid #e3eaff29;backdrop-filter:blur(10px)}
+.actions #lockSpace {color:var(--ice);border-color:rgba(var(--tint),.55);background:rgba(var(--tint),.14)}
 .tool .icon {width:19px;height:19px}
 .tool:hover,.actions .tool:hover,.mini:hover,.sort:hover,.pickMode:hover,.view button:hover {background-color:#c0d4ff21;color:white}
 #motion.off {color:#9fa6c3}
@@ -96,6 +98,7 @@ h1,h2,h3,p {margin:0}
 #searchbar button {height:28px;width:28px;color:#d6dffc}
 .compact #searchbar {position:fixed;z-index:17;top:calc((var(--bar) - 42px)/2);left:calc(3.75vw + 222px);height:42px;max-width:calc(92vw - 650px);border-radius:13px;padding:0 13px;gap:10px;background:#acbcff0d;border:1px solid var(--line);box-shadow:none;animation:drop .23s ease}
 .compact #status,.compact .split {display:none}
+.compact #lockSpace:not([hidden])+#motion {display:none}
 .compact #searchbar:focus-within {border-color:var(--accent)}
 .compact #searchbar>i .icon {height:18px;width:18px}
 .compact #query {font-size:14px}
@@ -294,6 +297,21 @@ dialog .rule {height:1px;border:none;margin:19px 0;background:var(--line)}
 .setting {justify-content:space-between;margin:17px 0}
 .setting strong {font-weight:500}
 .setting .note {margin:2px 0 0}
+dialog .spaceEntry {justify-content:flex-start;margin:0 0 18px;color:var(--ice);border-color:rgba(var(--tint),.32);background:linear-gradient(105deg,rgba(var(--tint),.14),rgba(var(--tint),.04))}
+.spaceEntry .icon:last-child {margin-left:auto}
+.spaceEntry bdi,.spaceCurrent bdi {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.spaceEntry bdi {margin-left:auto;color:var(--muted);font-size:13px}
+.spaceEntry bdi+.icon:last-child {margin-left:0}
+.spaceCurrent,.spaceActions {display:flex;align-items:center;gap:10px;font-size:13px}
+.spaceCurrent {color:var(--muted);margin-bottom:18px;border-bottom:1px solid var(--line);padding-bottom:16px}
+.spaceCurrent span {flex-shrink:0}
+.spaceCurrent bdi {color:var(--fg);font-weight:550}
+.spaceCurrent button {margin-left:auto}
+.spaceActions {margin-top:15px;flex-wrap:wrap;gap:2px 16px}
+.spaceActions button,.spaceCurrent button {height:32px;color:var(--ice);gap:5px}
+.spaceActions button:hover,.spaceCurrent button:hover {text-decoration:underline}
+.spaceActions .icon,.spaceCurrent .icon {width:16px;height:16px}
+.spaceActions .removeSpace {color:var(--bad);margin-left:auto}
 .switch {display:inline-block;position:relative;width:37px;height:22px;border-radius:16px;appearance:none;background:#405075;cursor:pointer;flex:none;transition:background .18s}
 .switch:checked {background:var(--accent)}
 .switch:before {content:"";display:block;position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:white;box-shadow:0 1px 2px #060d2366;transition:transform .18s}
@@ -323,6 +341,7 @@ input[type=checkbox]:focus-visible {outline:1px solid var(--ice);outline-offset:
  #searchbar {width:min(57%,550px)}
 }
 @media(max-width:940px) {
+ #lockSpace:not([hidden])+#motion {display:none}
  :root {--hero:330px;--sky:1220px;--bar:62px}
  .library {grid-template-columns:minmax(0,1fr)}
  .mobileNav {display:inline-flex;background:#899bdf17;border:1px solid var(--line);border-radius:10px;width:35px;height:35px}
@@ -352,7 +371,8 @@ input[type=checkbox]:focus-visible {outline:1px solid var(--ice);outline-offset:
  .actions .primary .icon {width:21px;height:21px}
  #shortcut {display:none}
  .compact .brand strong,.compact #motion {display:none}
- .compact #searchbar {left:68px;width:calc(100% - 252px);max-width:none;gap:8px}
+ .compact:has(#lockSpace:not([hidden])) {--space-lock-width:41px}
+ .compact #searchbar {left:68px;width:calc(100% - 252px - var(--space-lock-width,0px));max-width:none;gap:8px}
  .sky {background-size:961px auto;background-position:69% 0}
  :root {--sky:1050px;--hero:288px}
  #almanac {top:28%}
@@ -386,7 +406,7 @@ input[type=checkbox]:focus-visible {outline:1px solid var(--ice);outline-offset:
 }
 @media(max-width:560px) {
  .compact .transfer {display:none}
- .compact #searchbar {width:calc(100% - 168px)}
+ .compact #searchbar {width:calc(100% - 168px - var(--space-lock-width,0px))}
  :root {--sky:958px;--hero:272px}
  .sky {background-size:894px auto;background-position:69% 0}
  .today {font-size:12px;margin-top:12px;gap:10px}

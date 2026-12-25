@@ -31,6 +31,7 @@
       <button data-act="import" title="导入书签" aria-label="导入书签"><i data-icon="download"></i><span>导入</span></button>
       <button data-act="export" title="导出书签" aria-label="导出书签"><i data-icon="upload"></i><span>导出</span></button>
     </div>
+    <button class="tool" id="lockSpace" data-act="lockSpace" data-icon="lock" title="锁定并返回默认空间" hidden></button>
     <button class="tool" id="motion" data-act="motion" data-icon="magic" title="星空动效"></button>
     <button class="tool" data-act="settings" data-icon="settings" title="外观与设置"></button>
     <button class="primary" data-act="add" aria-label="添加书签"><i data-icon="plus"></i><span>添加书签</span></button>
@@ -92,6 +93,7 @@
 <script id="data" type="application/json"></script>
 <script src="bookmark-data.js"></script>
 <script src="chrome-bookmarks.js"></script>
+<script src="private-spaces.js"></script>
 <script src="bookmark.js"></script>
 </body>
 </html>

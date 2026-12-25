@@ -3,12 +3,13 @@
 importScripts('bookmark-data.js', 'chrome-bookmarks.js');
 
 const libraryUrl = chrome.runtime.getURL('bookmark.html');
+const newTabUrl = chrome.runtime.getURL(chrome.runtime.getManifest().chrome_url_overrides.newtab);
 let opening = false;
 
 async function openLibrary(tab) {
   const pages = await chrome.runtime.getContexts({
     contextTypes: ['TAB'],
-    documentUrls: [libraryUrl]
+    documentUrls: [libraryUrl, newTabUrl]
   });
   // Chrome reports an overridden tab as chrome://newtab/ in the tab strip.
   if (pages.some(page => page.tabId === tab.id)) return;
@@ -20,7 +21,8 @@ async function openLibrary(tab) {
       : null;
     // 来源页导出不可用时，仍应能打开书签页。
     try {
-      await chrome.storage.session.set({ sourcePage });
+      const { privateSession } = await chrome.storage.session.get('privateSession');
+      await chrome.storage.session.set({ sourcePage: privateSession ? null : sourcePage });
     } catch {
       await chrome.storage.session.remove('sourcePage').catch(() => {});
     }
@@ -107,6 +109,8 @@ async function captureBookmarks() {
     const { bookmarks } = await readChromeBookmarks(null, ids);
     if (bookmarks.length) {
       const incoming = libraryFromChrome({ bookmarks });
+      // The native collector always appends to the default library. It never
+      // opens a private space, even when the user has one unlocked.
       await withLibraryLock(async (current, last, enabled) => {
         if (!enabled || !collecting) return;
         const { library, added } = planMerge(current, incoming, false);
@@ -131,7 +135,7 @@ async function captureBookmarks() {
 }
 
 chrome.bookmarks.onCreated.addListener(async (id, node) => {
-  if (!node.url || node.url === libraryUrl || !safeURL(node.url)) return;
+  if (!node.url || node.url === libraryUrl || node.url === newTabUrl || !safeURL(node.url)) return;
   await captureReady;
   if (!collecting) return;
   pending.add(id);

@@ -1,12 +1,29 @@
 'use strict';
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
   const inExtension=location.protocol==='chrome-extension:';
+  // Chrome's new-tab override is fixed in the manifest. Resolve its preference
+  // before starting the library. The toolbar opens bookmark.html without a query.
+  let newTabFailed=false;
+  if(inExtension&&location.search==='?newtab'&&performance.getEntriesByType('navigation')[0]?.type!=='back_forward'){
+    try{
+      const {showOnNewTab}=await chrome.storage.local.get('showOnNewTab');
+      if(showOnNewTab===false){
+        const tab=await chrome.tabs.getCurrent();
+        if(!Number.isInteger(tab?.id))throw Error();
+        // chrome://newtab/ would invoke the override again. Always target our
+        // own tab, even if the user has already switched to another window.
+        await chrome.tabs.update(tab.id,{url:'chrome://new-tab-page/'});
+        return;
+      }
+    }catch{newTabFailed=true}
+  }
   const shell=document.documentElement.cloneNode(true);
   const $ = s => document.querySelector(s);
   const all = s => Array.from(document.querySelectorAll(s));
   const html = document.documentElement, body = document.body;
   const q = $('#query'), modal = $('#modal'), pop = $('#pop'), groups = $('#groups');
   const icons = {
+    lock:'<rect x="4.5" y="10" width="15" height="11" rx="2.5"/><path d="M7.5 10V7a4.5 4.5 0 0 1 9 0v3M12 14v3"/>',
     cube:'<path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5"/>',
     grid:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
     list:'<path d="M8 5h13M8 12h13M8 19h13M3 5h.9M3 12h.9M3 19h.9"/>',
@@ -45,7 +62,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const embeddedData=$('#data').textContent.trim();
   const seed=embeddedData?JSON.parse(embeddedData):emptyLibrary;
   const backupKey='astra:backup:'+seed.id+':'+seed.rev+':'+location.pathname;
-  let sourcePage=null;
+  let sourcePage=null, isPrivate=false, switching=false;
   let db=structuredClone(seed), writable=false, saving=false, edits=[];
   let scope='all', selected=-1, flattened=[], hiddenGroups=new Set(), lastFocus=null, navExpanded=false;
   let selecting=false, picked=new Set(), shownByFolder=new Map();
@@ -96,10 +113,12 @@ document.addEventListener('DOMContentLoaded', () => {
   function status(){
     const el=$('#status');
     el.classList.toggle('warn',!writable);
-    el.querySelector('span').textContent=saving?'正在保存':writable?'本地保存':'尚未保存';
+    el.querySelector('span').textContent=saving?'正在保存':writable?(isPrivate?'加密保存':'本地保存'):'尚未保存';
     el.title=writable?'数据保存在当前浏览器，点击导出备份':'自动保存失败，点击导出备份';
   }
-  let collectChrome=true, savedCount=0, writeToken=0, deferredChange=null;
+  // Per-browser switches stay outside imported/exported library preferences.
+  const browserPrefs={showOnNewTab:true,collectChrome:true};
+  let savedCount=0, writeToken=0, deferredChange=null;
   function capturedOnly(next,capture){
     return capture?.rev===next.rev&&capture.base<=db.rev&&next.rev>db.rev;
   }
@@ -151,7 +170,7 @@ document.addEventListener('DOMContentLoaded', () => {
     saving=true;status();
     try{
       if(inExtension){
-        await withLibraryLock(async (latest,capture)=>{
+        await privateSpaces.withCurrentLibrary(async (latest,capture,save)=>{
           if(token!==writeToken)return;
           if(latest.rev!==db.rev){
             if(!capturedOnly(latest,capture)){
@@ -164,7 +183,7 @@ document.addEventListener('DOMContentLoaded', () => {
             render();
           }
           const rev=Math.max(Date.now(),db.rev+1),count=db.items.length;
-          await chrome.storage.local.set({library:{...db,rev}});
+          await save({...db,rev});
           db.rev=rev;savedCount=count;
         });
       }else{
@@ -183,24 +202,56 @@ document.addEventListener('DOMContentLoaded', () => {
   function captureWarning(){
     toast('Chrome 新收藏暂未收集，可从 Chrome 手动合并','import','导入',10000);
   }
+  // Recreate the page on a space change so editors, search, cached icons and
+  // undo snapshots never survive into a different space.
+  function reloadSpace(){
+    if(switching)return;
+    switching=true;
+    body.inert=true;
+    body.hidden=true;
+    modal.close();
+    if(location.search==='?newtab'&&!browserPrefs.showOnNewTab)location.replace('bookmark.html');
+    else location.reload();
+  }
   async function loadLibrary(){
     if(inExtension){
-      const {library,collectChrome:enabled}=await chrome.storage.local.get(['library','collectChrome']);
-      if(library!==undefined)db=validate(library);
+      const unlocked=await privateSpaces.init(reloadSpace,acceptChange);
+      isPrivate=!!unlocked;
+      $('#lockSpace').hidden=!isPrivate;
+      const keys=Object.keys(browserPrefs);
+      const {library,...settings}=await chrome.storage.local.get(isPrivate?keys:['library',...keys]);
+      if(isPrivate)db=unlocked;
+      else if(library!==undefined)db=validate(library);
       savedCount=db.items.length;
-      collectChrome=enabled!==false;
+      for(const key of keys)browserPrefs[key]=settings[key]!==false;
       chrome.storage.local.onChanged.addListener(changes=>{
-        if(changes.collectChrome){
-          collectChrome=changes.collectChrome.newValue!==false;
-          if($('#collectChrome'))$('#collectChrome').checked=collectChrome;
+        for(const key of keys){
+          if(!changes[key])continue;
+          browserPrefs[key]=changes[key].newValue!==false;
+          const input=$('#'+key);
+          if(input)input.checked=browserPrefs[key];
         }
-        acceptChange(changes.library?.newValue,changes.capture?.newValue);
+        if(!isPrivate)acceptChange(changes.library?.newValue,changes.capture?.newValue);
       });
+      // A restored or frozen tab may have missed the session notification.
+      window.addEventListener('pagehide',()=>{body.inert=true});
+      window.addEventListener('pageshow',e=>{if(e.persisted)reloadSpace()});
+      document.addEventListener('visibilitychange',async ()=>{
+        if(document.hidden){
+          if(isPrivate)body.inert=true;
+          return;
+        }
+        try{
+          if(!await privateSpaces.matchesSession())return reloadSpace();
+          if(!switching)body.inert=false;
+        }catch{reloadSpace()}
+      });
+      if(isPrivate){writable=true;return}
       const session=await chrome.storage.session.get(['sourcePage','captureFailed']).catch(()=>({}));
       sourcePage=session.sourcePage;
-      if(session.captureFailed&&collectChrome)captureWarning();
+      if(session.captureFailed&&browserPrefs.collectChrome)captureWarning();
       chrome.storage.session.onChanged.addListener(changes=>{
-        if(changes.captureFailed?.newValue&&collectChrome)captureWarning();
+        if(changes.captureFailed?.newValue&&browserPrefs.collectChrome)captureWarning();
         if(!changes.sourcePage)return;
         sourcePage=changes.sourcePage.newValue;
         refreshSourcePage();
@@ -787,7 +838,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const [which,name,desc,act,label]=search?['search','没有找到匹配的书签','试试其他名称、网址或文件夹，也可以用空格组合关键词。','clear','清空搜索']:
         scope==='stars'?['star','还没有星标书签','点一下书签上的星星，就可以在这里快速找到它。','home','浏览全部书签']:
         recent?['clock','还没有访问记录','从星屿打开的书签会出现在这里。','home','浏览全部书签']:
-        scope==='all'?['folder','这里还没有书签',inExtension?'从 Chrome 或本地备份导入，也可以手动添加。':'从本地备份导入，也可以手动添加。','import','导入书签']:
+        scope==='all'?['folder','这里还没有书签',inExtension&&!isPrivate?'从 Chrome 或本地备份导入，也可以手动添加。':'从本地备份导入，也可以手动添加。','import','导入书签']:
         ['folder','这里还没有书签','在当前文件夹添加第一个网址。','add','添加书签'];
       groups.innerHTML=`<div class="empty"><div class="orb">${icon(which)}</div><h2>${name}</h2><p>${desc}</p><button class="secondary" data-act="${act}">${label}</button></div>`;
     }else if(!grouped){
@@ -1118,16 +1169,25 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function showImport(){
     showDialog('download','导入书签',`
-      ${inExtension?`
+      ${inExtension&&!isPrivate?`
         <button type="button" class="primary wide" data-act="importChrome">${icon('globe')}从 Chrome 导入</button>
         <p class="note">复制当前 Chrome 的书签和文件夹。在星屿中编辑或删除，不会影响 Chrome 原有的书签。</p>
         <hr class="rule">`:''}
+      ${isPrivate?'<p>仅导入到当前私密空间。加密备份需要输入导出时的空间密码。</p>':''}
       <button type="button" class="secondary wide" data-act="importFile">${icon('file')}选择 JSON 或 HTML 文件</button>
       <p class="note">支持星屿备份、旧版插件导出的 JSON，以及 Chrome 导出的书签 HTML。</p>
       <p class="note">导入前可预览结果。默认按网址合并去重，保留已有书签。</p>
     `,'import');
   }
   function showExport(){
+    if(isPrivate){
+      showDialog('lock','导出加密备份',`
+        <p>仅备份当前空间的 ${db.items.length} 条书签、文件夹和外观设置，不含登录账号和访问记录。</p>
+        <p class="note">使用当前空间密码加密。以后即使修改密码，恢复这份备份仍需使用导出时的密码。</p>
+        <button type="button" class="primary wide" data-act="exportPrivate">${icon('download')}下载加密 JSON</button>
+      `,'exportPrivate');
+      return;
+    }
     showDialog('upload','导出书签',`
       <div class="sectionHeading">星屿书签库 · ${db.items.length} 条书签</div>
       <button type="button" class="primary wide" data-act="exportJson">${icon('download')}导出 bookmarks.json</button>
@@ -1175,6 +1235,7 @@ document.addEventListener('DOMContentLoaded', () => {
       page.querySelector('link[rel="stylesheet"]').replaceWith(style);
       page.querySelector('link[rel="icon"]').remove();
       page.querySelector('script[src="chrome-bookmarks.js"]').remove();
+      page.querySelector('script[src="private-spaces.js"]').remove();
       for(const [name,code] of [['bookmark-data.js',dataJS],['bookmark.js',js]]){
         const script=page.querySelector('script[src="'+name+'"]');
         script.removeAttribute('src');
@@ -1193,9 +1254,14 @@ document.addEventListener('DOMContentLoaded', () => {
     document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(uri),30000);
   }
   async function exportBookmarks(action,button){
+    if(isPrivate!==(action==='exportPrivate'))return;
     button.disabled=true;
     try{
-      if(action==='download'){
+      if(isPrivate){
+        const data=await privateSpaces.backup(exportData());
+        if(!button.isConnected||switching)return;
+        downloadBlob(JSON.stringify(data),'星屿私密备份.json','application/json;charset=utf-8');
+      }else if(action==='download'){
         const content=await snapshot();
         if(!button.isConnected)return;
         downloadBlob(content,'星屿书签.html','text/html;charset=utf-8');
@@ -1252,6 +1318,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if(!trimmed)throw Error('文件是空的');
     if(trimmed.startsWith('{')){
       const data=JSON.parse(trimmed);
+      if(inExtension&&data.format===privateSpaces.backupFormat){
+        if(!isPrivate)throw Error('请先进入或新建私密空间，再导入加密备份。');
+        return data;
+      }
       if(data.format===1&&Array.isArray(data.items)&&Array.isArray(data.folders)){
         data.id=seed.id; data.format=1;
         if(!data.prefs)data.prefs={theme:0,view:'grid',sort:'hand',closed:[]};
@@ -1303,12 +1373,12 @@ document.addEventListener('DOMContentLoaded', () => {
     modal.oncancel=e=>e.preventDefault();
     try{
       if(inExtension){
-        const committed=await withLibraryLock(async (latest,capture)=>{
+        const committed=await privateSpaces.withCurrentLibrary(async (latest,capture,save)=>{
           if(latest.rev!==db.rev){
             deferredChange={next:latest,capture};
             return false;
           }
-          await chrome.storage.local.set({library:next});
+          await save(next);
           return true;
         });
         if(!committed)return;
@@ -1388,15 +1458,17 @@ document.addEventListener('DOMContentLoaded', () => {
     update();
   }
   async function prepareImport(button,file){
+    if(isPrivate&&!file)return;
     button.disabled=true;
     try{
       const next=file
-        ? withoutLocalDetails(parseImport(await file.text(),file.name))
+        ? parseImport(await file.text(),file.name)
         : validate(libraryFromChrome({tree:await chrome.bookmarks.getTree()},db.prefs));
       if(!button.isConnected||!modal.open)return;
+      if(isPrivate&&next.format===privateSpaces.backupFormat)return unlockBackup(next,file.name);
       if(!next.items.length)throw Error('没有可导入的有效书签，当前书签库未更改。');
       if(tooLarge(next))throw Error('导入的数据超出本地存储空间，请精简备份。当前书签库未更改。');
-      previewImport(next,file?file.name:'Chrome 书签');
+      previewImport(withoutLocalDetails(next),file?file.name:'Chrome 书签');
     }catch(err){
       const invalid=err instanceof SyntaxError||err instanceof TypeError||!err.message;
       if(button.isConnected)problem(invalid?'无法识别书签数据，请检查文件格式。':err.message);
@@ -1477,17 +1549,120 @@ document.addEventListener('DOMContentLoaded', () => {
     };
     updatePreview();
   }
+  function passwordField(id,label,focus=false){
+    return `<label class="field"><span class="label">${label}</span>
+      <input type="password" id="${id}" required autocomplete="off" spellcheck="false" ${focus?'autofocus':''}></label>`;
+  }
+  // Keep the dialog open during key derivation. A cancelled prompt must not
+  // activate a space (or start deleting one) after the user has moved on.
+  function onPasswordSubmit(work){
+    const form=$('#editor'),submit=form.querySelector('[type=submit]');
+    form.onsubmit=async e=>{
+      e.preventDefault();
+      if(submit.disabled||switching)return;
+      const label=submit.textContent;
+      submit.disabled=true;submit.textContent='处理中…';
+      modal.inert=true;
+      modal.oncancel=event=>event.preventDefault();
+      $('#err').textContent='';
+      let error,after;
+      try{
+        after=await work();
+      }catch(err){
+        error=err.name==='OperationError'?'密码错误或数据无法解密。':
+          err.name==='Error'&&err.message?err.message:'操作失败，请检查本地存储空间后重试。';
+      }finally{
+        modal.inert=false;modal.oncancel=null;
+        submit.disabled=false;submit.textContent=label;
+      }
+      if(!form.isConnected||switching)return;
+      if(error){
+        for(const field of form.querySelectorAll('[type=password]'))field.value='';
+        problem(error);
+        form.querySelector('[type=password]')?.focus();
+      }else if(after)after();
+    };
+  }
+  function unlockBackup(record,label){
+    showDialog('lock','解密备份',`
+      ${passwordField('backupPassword','导出这份备份时的空间密码',true)}
+      <p class="note">解密后先预览，确认后再导入当前私密空间。</p>
+    `,'unlockBackup','解密并预览');
+    onPasswordSubmit(async ()=>{
+      const data=await privateSpaces.restore(record,$('#backupPassword').value);
+      if(!data.items.length&&!data.folders.length)throw Error('备份中没有可导入的书签或文件夹。');
+      return ()=>previewImport(withoutLocalDetails(data),label);
+    });
+  }
+  function spaceDialog(){
+    showDialog('lock',isPrivate?'切换私密空间':'进入私密空间',`
+      ${isPrivate?`<div class="spaceCurrent"><span>当前空间</span><bdi>${esc(privateSpaces.name)}</bdi>
+        <button type="button" data-act="lockSpace">${icon('lock')}锁定并返回</button></div>`:''}
+      ${passwordField('spacePassword',isPrivate?'目标空间密码':'空间密码',true)}
+      <p class="note">输入密码直接进入对应空间。所有星屿标签页会一起切换，重启浏览器后返回默认空间。</p>
+      <div class="spaceActions">
+        <button type="button" data-act="createSpace">${icon('plus')}新建私密空间</button>
+        ${isPrivate?`<button type="button" data-act="changePassword">修改密码</button>
+          <button type="button" class="removeSpace" data-act="deleteSpace">删除空间</button>`:''}
+      </div>
+    `,'space',isPrivate?'切换空间':'进入空间');
+    onPasswordSubmit(()=>privateSpaces.enter($('#spacePassword').value));
+  }
+  function editSpacePassword(change=false){
+    showDialog('lock',change?'修改当前空间密码':'新建私密空间',`
+      ${change?passwordField('oldPassword','当前空间密码',true):`
+        <label class="field"><span class="label">空间名称</span>
+          <input id="spaceName" maxlength="40" placeholder="仅在解锁后显示" autocomplete="off" spellcheck="false" autofocus></label>`}
+      ${passwordField('newPassword',change?'新密码':'空间密码')}
+      ${passwordField('repeatPassword','确认密码')}
+      <p class="note">密码至少 8 位，每个空间须使用不同的密码。请妥善保管，忘记密码将无法找回数据。</p>
+      ${change?'<p class="note">已导出的备份仍需旧密码解密。</p>':'<p class="note">新空间从空白开始，Chrome 新收藏只进入默认空间。</p>'}
+    `,'editSpace',change?'保存新密码':'创建并进入');
+    onPasswordSubmit(()=>{
+      const password=$('#newPassword').value;
+      if(password!==$('#repeatPassword').value)throw Error('两次输入的密码不一致。');
+      return change?privateSpaces.changePassword($('#oldPassword').value,password):
+        privateSpaces.create(clean($('#spaceName').value),password);
+    });
+  }
+  function deleteSpace(){
+    showDialog('trash','删除当前私密空间？',`
+      <p class="replaceWarning">将永久删除「${esc(privateSpaces.name)}」及其中的 ${db.items.length} 条书签、全部文件夹和账号信息。</p>
+      ${passwordField('spacePassword','再次输入当前空间密码',true)}
+      <label class="check"><input type="checkbox" id="confirmSpaceRemoval">我已确认，删除后无法撤销</label>
+    `,'deleteSpace','永久删除',true);
+    const submit=$('#editor [type=submit]');
+    submit.disabled=true;
+    $('#confirmSpaceRemoval').onchange=e=>{submit.disabled=!e.target.checked};
+    onPasswordSubmit(()=>privateSpaces.remove($('#spacePassword').value));
+  }
+  async function lockSpace(){
+    if(!isPrivate||switching)return;
+    body.inert=true;
+    try{await privateSpaces.lock()}
+    catch{
+      if(switching)return;
+      body.inert=false;
+      if(modal.open)problem('锁定失败，请重试或退出浏览器。');
+      else toast('锁定失败，请重试或退出浏览器。');
+    }
+  }
   function settings(){
     const n=db.items.filter(b=>b.seen).length;
     const {cards3D,cardStyle}=cardSettings();
+    const browserSwitch=(key,title,note)=>inExtension?`
+      <label class="setting"><span><strong>${title}</strong><p class="note">${note}</p></span><input class="switch" id="${key}" type="checkbox" ${browserPrefs[key]?'checked':''}></label>`:'';
     showDialog('settings','外观与设置',`
+      ${browserSwitch('showOnNewTab','新建标签页时打开星屿','关闭后显示 Chrome 自带页面。右键底栏可隐藏页脚。')}
+      ${inExtension?`<button type="button" class="secondary wide spaceEntry" data-act="space">${icon('lock')}
+        ${isPrivate?`管理私密空间<bdi>${esc(privateSpaces.name)}</bdi>`:'进入私密空间'}${icon('next')}</button>`:''}
       <div class="sectionHeading">星空配色</div>
       <div class="palette">${['星海蓝','极光青','绮梦紫'].map((label,i)=>`<button type="button" data-act="palette" class="${db.prefs.theme===i?'chosen':''}" aria-pressed="${db.prefs.theme===i}" data-id="${i}"><i style="filter:hue-rotate(${[0,-35,47][i]}deg)"></i>${label}</button>`).join('')}</div>
       <button class="secondary wide" type="button" data-act="cardEffects">${icon('cube')}3D 卡片<span class="currentStyle">${cards3D?cardStyles[cardStyle]:'已关闭'}</span>${icon('next')}</button>
       <label class="setting"><span><strong>星空动效</strong><p class="note">极光、环星轨迹与魔法星盘。点击天空可召唤流星雨</p></span><input class="switch" id="fx" type="checkbox" ${activeMotion()?'checked':''}></label>
       <label class="setting"><span><strong>光标星尘</strong><p class="note">在星空动效开启时显示鼠标拖尾</p></span><input class="switch" id="trail" type="checkbox" ${db.prefs.trail!==false?'checked':''}></label>
-      <label class="setting"><span><strong>在新标签页打开书签</strong><p class="note">打开网址时保留当前书签页</p></span><input class="switch" id="newTab" type="checkbox" ${!db.prefs.same?'checked':''}></label>
-      ${inExtension?`<label class="setting"><span><strong>自动收集 Chrome 新收藏</strong><p class="note">仅添加新网址。两边的编辑和删除互不影响。</p></span><input class="switch" id="collectChrome" type="checkbox" ${collectChrome?'checked':''}></label>`:''}
+      <label class="setting"><span><strong>点击书签时另开标签页</strong><p class="note">打开网址时保留当前书签页</p></span><input class="switch" id="newTab" type="checkbox" ${!db.prefs.same?'checked':''}></label>
+      ${isPrivate?'':browserSwitch('collectChrome','自动收集 Chrome 新收藏','仅收集到默认空间。两边的编辑和删除互不影响。')}
       <hr class="rule">
       <div class="sectionHeading">本地数据<button type="button" data-act="purge" class="mini" ${n?'':'disabled'}>清空访问记录</button></div>
       <p class="note">${writable?'修改自动保存在本机浏览器中。':'自动保存失败，请先导出备份。'}${inExtension?'卸载插件前请导出备份。':''} 按 ⌘ / Ctrl + K 搜索，按 ⌘ / Ctrl + Z 撤销。</p>
@@ -1498,17 +1673,20 @@ document.addEventListener('DOMContentLoaded', () => {
     $('#fx').onchange=e=>{db.prefs.animate=e.target.checked;persist();anim()};
     $('#trail').onchange=e=>{db.prefs.trail=e.target.checked;if(!db.prefs.trail)traces=[];persist()};
     $('#newTab').onchange=e=>{db.prefs.same=!e.target.checked;persist();render()};
-    if(inExtension)$('#collectChrome').onchange=async ({target})=>{
-      target.disabled=true;
-      try{
-        await chrome.storage.local.set({collectChrome:target.checked});
-        collectChrome=target.checked;
-        if(target.isConnected)$('#err').textContent='';
-      }catch{
-        target.checked=collectChrome;
-        if(target.isConnected)problem('无法保存自动收集设置，请重试。');
-      }finally{target.disabled=false}
-    };
+    if(inExtension)for(const key of Object.keys(browserPrefs)){
+      const input=$('#'+key);
+      if(!input)continue;
+      input.onchange=async ({target})=>{
+        target.disabled=true;
+        try{
+          await chrome.storage.local.set({[key]:target.checked});
+          if(target.isConnected)$('#err').textContent='';
+        }catch{
+          target.checked=browserPrefs[key];
+          if(target.isConnected)problem('无法保存浏览器设置，请重试。');
+        }finally{target.disabled=false}
+      };
+    }
   }
   function copy(text,ok='已复制',manual=true) {
     const fallback=()=>{
@@ -1640,6 +1818,11 @@ document.addEventListener('DOMContentLoaded', () => {
       case 'clear':q.value='';render();q.focus({preventScroll:true});jumpToResults();break;
       case 'motion':db.prefs.animate=!activeMotion();persist();anim();if(activeMotion())shower(7);toast(activeMotion()?'星空动效已开启':'星空动效已暂停');break;
       case 'settings':settings();break;
+      case 'space':spaceDialog();break;
+      case 'createSpace':editSpacePassword();break;
+      case 'changePassword':editSpacePassword(true);break;
+      case 'deleteSpace':deleteSpace();break;
+      case 'lockSpace':lockSpace();break;
       case 'cardEffects':showCardEffects();break;
       case 'palette':
         db.prefs.theme=Number(id);html.dataset.theme=id;persist();
@@ -1649,7 +1832,7 @@ document.addEventListener('DOMContentLoaded', () => {
       case 'importFile':pickImport(anchor);break;
       case 'importChrome':prepareImport(anchor);break;
       case 'export':showExport();break;
-      case 'download':case 'exportJson':case 'exportPage':case 'exportAll':exportBookmarks(act,anchor);break;
+      case 'download':case 'exportJson':case 'exportPage':case 'exportAll':case 'exportPrivate':exportBookmarks(act,anchor);break;
       case 'undo':undo();break;
       case 'purge':confirmAction('清空访问记录','<p>清空星屿记录的访问时间和次数？书签和星标会保留。</p>','确认清空',()=>{
         edits=[];mutate(()=>{for(const item of db.items){delete item.hits;delete item.seen}},'已清空访问记录',false);
@@ -1796,8 +1979,10 @@ document.addEventListener('DOMContentLoaded', () => {
     mutate(()=>putBook(b,dest,pos),dest===b.f?'顺序已更新':'已移动至「'+path(dest)+'」');
   });
   loadLibrary().then(()=>{
+    if(switching)return;
     render();
     body.inert=false;
+    if(newTabFailed)toast('无法打开 Chrome 自带的新标签页，已保留星屿。');
   }).catch(()=>{
     // Do not save an empty library over unreadable data.
     body.inert=false;
