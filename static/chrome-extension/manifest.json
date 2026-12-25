@@ -1,10 +1,13 @@
 {
   "manifest_version": 3,
   "name": "星屿书签",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "minimum_chrome_version": "116",
-  "description": "点击图标打开星屿，在本机管理书签，支持从 Chrome 导入和导出备份。",
+  "description": "在新标签页管理本机书签，自动收集 Chrome 新收藏，支持合并去重和导出备份。",
   "permissions": ["bookmarks", "storage", "activeTab"],
+  "chrome_url_overrides": {
+    "newtab": "bookmark.html"
+  },
   "background": {
     "service_worker": "background.js"
   },

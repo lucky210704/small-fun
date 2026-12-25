@@ -41,18 +41,9 @@ document.addEventListener('DOMContentLoaded', () => {
   };
   const icon = k => `<svg aria-hidden="true" viewBox="0 0 24 24" class="icon" stroke="currentColor" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${icons[k]||''}</svg>`;
   const esc = v => String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const clean = v => String(v||'').replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g,'').trim();
-  const safeURL = s => {
-    try {
-      if(typeof s!=='string')return null;
-      const a=new URL(s);
-      if(!['http:','https:','file:','chrome-extension:'].includes(a.protocol)||a.password||a.username)return null;
-      return a;
-    }catch{return null}
-  };
-  const keygen = () => 'x'+(crypto.randomUUID?.() || Date.now().toString(36)+Math.random().toString(36).slice(2));
   all('[data-icon]').forEach(el=>{el.innerHTML=icon(el.dataset.icon);if(el.title)el.setAttribute('aria-label',el.title)});
-  const seed=JSON.parse($('#data').textContent);
+  const embeddedData=$('#data').textContent.trim();
+  const seed=embeddedData?JSON.parse(embeddedData):emptyLibrary;
   const backupKey='astra:backup:'+seed.id+':'+seed.rev+':'+location.pathname;
   let sourcePage=null;
   let db=structuredClone(seed), writable=false, saving=false, edits=[];
@@ -60,7 +51,6 @@ document.addEventListener('DOMContentLoaded', () => {
   let selecting=false, picked=new Set(), shownByFolder=new Map();
   let dragging=null,dropTarget=null,after=false;
   const pages={all:'全部书签',stars:'星标收藏',recent:'最近访问'};
-  const sorts={hand:'手动排序',az:'名称升序',za:'名称降序',new:'最新添加',popular:'访问最多'};
   const cardStyles={orbit:'星环',glass:'玻璃',prism:'棱镜',holo:'全息网格'};
   const cardDefaults={cards3D:true,cardStyle:'orbit',cardDepth:60,cardGlow:65};
   function cardSettings(){
@@ -103,66 +93,114 @@ document.addEventListener('DOMContentLoaded', () => {
     return names;
   }
   const path=id=>lineage(id).join(' / ')||'未分类';
-  function validate(d) {
-    if(!d||d.format!==1||d.id!==seed.id||!Array.isArray(d.folders)||!Array.isArray(d.items)||!d.prefs||Array.isArray(d.prefs)||!Array.isArray(d.prefs.closed))throw Error();
-    const parents=new Map(d.folders.map(f=>[f.id,f.p]));
-    const validID = s=>typeof s==='string'&&/^[gbx][0-9a-z-]+$/.test(s);
-    if(new Set([...d.folders,...d.items].map(o=>o.id)).size!==d.folders.length+d.items.length)throw Error();
-    for(const f of d.folders) {
-      if(!validID(f.id)||typeof f.name!=='string'||typeof f.p!=='string')throw Error();
-      const seen=new Set();
-      for(let i=f.id;i;i=parents.get(i)){
-        if(seen.has(i)||!parents.has(i))throw Error();
-        seen.add(i);
-      }
-    }
-    for(const b of d.items){
-      if(!validID(b.id)||typeof b.name!=='string'||!safeURL(b.url)||typeof b.f!=='string'||(b.f&&!parents.has(b.f)))throw Error();
-      if(!Number.isInteger(b.ico))b.ico=-1;
-    }
-    if(!Object.hasOwn(sorts,d.prefs.sort))d.prefs.sort='hand';
-    if(!['grid','list'].includes(d.prefs.view))d.prefs.view='grid';
-    if(![0,1,2].includes(d.prefs.theme))d.prefs.theme=0;
-    if(!Number.isSafeInteger(d.rev))d.rev=0;
-    if(!Array.isArray(d.icons))d.icons=[];
-    return d;
-  }
   function status(){
     const el=$('#status');
     el.classList.toggle('warn',!writable);
     el.querySelector('span').textContent=saving?'正在保存':writable?'本地保存':'尚未保存';
     el.title=writable?'数据保存在当前浏览器，点击导出备份':'自动保存失败，点击导出备份';
   }
+  let collectChrome=true, savedCount=0, writeToken=0, deferredChange=null;
+  function capturedOnly(next,capture){
+    return capture?.rev===next.rev&&capture.base<=db.rev&&next.rev>db.rev;
+  }
+  function receiveCaptures(next,localEdits=false){
+    const incoming={...next,items:next.items.slice(savedCount)};
+    if(localEdits){
+      db=planMerge(db,incoming,false,drawings).library;
+    }else{
+      // Keep object references held by open bookmark and folder forms.
+      db.items=db.items.concat(incoming.items);
+      db.folders=db.folders.concat(next.folders.slice(db.folders.length));
+    }
+    db.rev=next.rev;
+    savedCount=next.items.length;
+    // Undoing a manual edit must not also remove a later Chrome bookmark.
+    edits=edits.map(previous=>planMerge(previous,incoming,false,drawings).library);
+    return incoming.items.length;
+  }
+  function acceptChange(next,capture){
+    if(!next||next.rev<=db.rev)return;
+    if(saving){deferredChange={next,capture};return}
+    validate(next);
+    const automatic=capturedOnly(next,capture);
+    let message='已同步其他标签页的修改';
+    if(automatic){
+      const added=receiveCaptures(next,!writable);
+      message='已从 Chrome 收集 '+added+' 条新书签';
+    }else{
+      db=next;savedCount=db.items.length;
+      writable=true;edits=[];hiddenGroups.clear();
+    }
+    if(modal.open){
+      if(refreshImport)refreshImport();
+      else if(!automatic||['selectFolders','confirm'].includes(dialogContext))modal.close();
+    }
+    render();toast(message);
+  }
+  function finishSave(){
+    saving=false;status();
+    const change=deferredChange;
+    deferredChange=null;
+    if(change){
+      acceptChange(change.next,change.capture);
+      if(change.conflict)toast('其他标签页已先保存，本次修改未写入，请重试。');
+    }
+  }
   async function persist(){
-    const rev=db.rev=Math.max(Date.now(),db.rev+1);
-    saving=true;
-    status();
+    const token=++writeToken;
+    saving=true;status();
     try{
-      if(inExtension)await chrome.storage.local.set({library:db});
-      else localStorage.setItem(backupKey,JSON.stringify(db));
-      if(rev===db.rev)writable=true;
+      if(inExtension){
+        await withLibraryLock(async (latest,capture)=>{
+          if(token!==writeToken)return;
+          if(latest.rev!==db.rev){
+            if(!capturedOnly(latest,capture)){
+              // Do not overwrite an unrelated edit made in another tab.
+              deferredChange={next:latest,capture,conflict:true};
+              return;
+            }
+            receiveCaptures(latest,true);
+            if(modal.open&&refreshImport)refreshImport();
+            render();
+          }
+          const rev=Math.max(Date.now(),db.rev+1),count=db.items.length;
+          await chrome.storage.local.set({library:{...db,rev}});
+          db.rev=rev;savedCount=count;
+        });
+      }else{
+        db.rev=Math.max(Date.now(),db.rev+1);
+        localStorage.setItem(backupKey,JSON.stringify(db));
+      }
+      if(token===writeToken)writable=true;
     }catch{
-      if(rev!==db.rev)return;
+      if(token!==writeToken)return;
       writable=false;
       toast('本地保存失败，关闭前请导出备份','export','导出',10000);
     }finally{
-      if(rev===db.rev){saving=false;status()}
+      if(token===writeToken)finishSave();
     }
   }
-  function acceptChange(next){
-    if(!next||next.rev<=db.rev)return;
-    db=validate(next);
-    writable=true;saving=false;edits=[];hiddenGroups.clear();
-    if(modal.open)modal.close();
-    render();toast('已同步其他标签页的修改');
+  function captureWarning(){
+    toast('Chrome 新收藏暂未收集，可从 Chrome 手动合并','import','导入',10000);
   }
   async function loadLibrary(){
     if(inExtension){
-      const {library}=await chrome.storage.local.get('library');
+      const {library,collectChrome:enabled}=await chrome.storage.local.get(['library','collectChrome']);
       if(library!==undefined)db=validate(library);
-      chrome.storage.local.onChanged.addListener(changes=>acceptChange(changes.library?.newValue));
-      sourcePage=(await chrome.storage.session.get('sourcePage').catch(()=>({}))).sourcePage;
+      savedCount=db.items.length;
+      collectChrome=enabled!==false;
+      chrome.storage.local.onChanged.addListener(changes=>{
+        if(changes.collectChrome){
+          collectChrome=changes.collectChrome.newValue!==false;
+          if($('#collectChrome'))$('#collectChrome').checked=collectChrome;
+        }
+        acceptChange(changes.library?.newValue,changes.capture?.newValue);
+      });
+      const session=await chrome.storage.session.get(['sourcePage','captureFailed']).catch(()=>({}));
+      sourcePage=session.sourcePage;
+      if(session.captureFailed&&collectChrome)captureWarning();
       chrome.storage.session.onChanged.addListener(changes=>{
+        if(changes.captureFailed?.newValue&&collectChrome)captureWarning();
         if(!changes.sourcePage)return;
         sourcePage=changes.sourcePage.newValue;
         refreshSourcePage();
@@ -184,12 +222,13 @@ document.addEventListener('DOMContentLoaded', () => {
     t.hidden=false;
     toastTimer=setTimeout(()=>t.hidden=true,time);
   }
+  function rememberEdit(){
+    const previous=structuredClone({items:db.items,folders:db.folders,prefs:db.prefs});
+    edits.push({...previous,icons:db.icons,scope});
+    if(edits.length>15)edits.shift();
+  }
   function mutate(work,message='',undoable=true){
-    if(undoable){
-      const previous=structuredClone({items:db.items,folders:db.folders,prefs:db.prefs});
-      edits.push({...previous,icons:db.icons,scope});
-      if(edits.length>15)edits.shift();
-    }
+    if(undoable)rememberEdit();
     work();persist();render();
     if(message)toast(message,undoable?'undo':'','撤销',8000);
   }
@@ -829,7 +868,7 @@ document.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('blur',resetCardTilt);
 
   // Commands and editors
-  let menuY=0,popupAnchor,originalURL='',dialogContext='';
+  let menuY=0,popupAnchor,originalURL='',dialogContext='',refreshImport=null;
   function closeMenu(){
     pop.hidden=true;
     popupAnchor?.setAttribute('aria-expanded','false');
@@ -873,7 +912,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function showDialog(k,title,content,mode,submitText='',danger=false){
     closeMenu();resetCardTilt();
     if(!modal.open)lastFocus=document.activeElement;
-    dialogContext=mode;
+    dialogContext=mode;refreshImport=null;
     modal.innerHTML=`<div class="dialogHead"><i>${icon(k)}</i><h2 id="dialogTitle">${esc(title)}</h2><button type="button" data-act="close" class="mini" title="关闭" aria-label="关闭">${icon('close')}</button></div>
       <form id="editor" autocomplete="off" novalidate>${content}<span id="err" role="alert"></span>
       ${submitText?`<div class="dialogActions"><button type="button" class="secondary" data-act="close">取消</button><button type="submit" class="${danger?'danger':'primary'}">${submitText}</button></div>`:''}</form>`;
@@ -886,7 +925,7 @@ document.addEventListener('DOMContentLoaded', () => {
     $('#err').textContent=str;if(field)$(field).focus();
     $('#err').scrollIntoView({block:'nearest'});
   }
-  modal.addEventListener('close',()=>{resetCardTilt();dialogContext='';modal.replaceChildren();if(lastFocus?.isConnected)lastFocus.focus({preventScroll:true})});
+  modal.addEventListener('close',()=>{resetCardTilt();dialogContext='';refreshImport=null;modal.replaceChildren();if(lastFocus?.isConnected)lastFocus.focus({preventScroll:true})});
   modal.addEventListener('click',e=>{
     if(e.target!==modal||dialogContext==='loadError')return;
     const r=modal.getBoundingClientRect();
@@ -1085,7 +1124,7 @@ document.addEventListener('DOMContentLoaded', () => {
         <hr class="rule">`:''}
       <button type="button" class="secondary wide" data-act="importFile">${icon('file')}选择 JSON 或 HTML 文件</button>
       <p class="note">支持星屿备份、旧版插件导出的 JSON，以及 Chrome 导出的书签 HTML。</p>
-      <p class="note">导入前会先显示书签数量，确认后才会替换星屿书签库。</p>
+      <p class="note">导入前可预览结果。默认按网址合并去重，保留已有书签。</p>
     `,'import');
   }
   function showExport(){
@@ -1119,8 +1158,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const page=shell.cloneNode(true);
     page.querySelector('#data').textContent=JSON.stringify(exportData()).replace(/</g,'\\u003c');
     if(inExtension){
-      const [css,js,image]=await Promise.all([
+      const [css,dataJS,js,image]=await Promise.all([
         fetch('bookmark.css').then(r=>r.text()),
+        fetch('bookmark-data.js').then(r=>r.text()),
         fetch('bookmark.js').then(r=>r.text()),
         fetch('sky.webp').then(r=>r.blob())
       ]);
@@ -1135,9 +1175,11 @@ document.addEventListener('DOMContentLoaded', () => {
       page.querySelector('link[rel="stylesheet"]').replaceWith(style);
       page.querySelector('link[rel="icon"]').remove();
       page.querySelector('script[src="chrome-bookmarks.js"]').remove();
-      const script=page.querySelector('script[src="bookmark.js"]');
-      script.removeAttribute('src');
-      script.textContent=js;
+      for(const [name,code] of [['bookmark-data.js',dataJS],['bookmark.js',js]]){
+        const script=page.querySelector('script[src="'+name+'"]');
+        script.removeAttribute('src');
+        script.textContent=code;
+      }
       const policy=document.createElement('meta');
       policy.httpEquiv='Content-Security-Policy';
       policy.content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
@@ -1179,62 +1221,31 @@ document.addEventListener('DOMContentLoaded', () => {
       button.disabled=false;
     }
   }
-  function libraryFromChrome(payload){
-    const items=[],folders=[],paths=new Map();
-    let skipped=0;
-    function addFolder(name,p){
-      const id=keygen();
-      folders.push({id,name:clean(name)||'未命名文件夹',p});
-      return id;
-    }
-    function addBookmark(row,f){
-      const url=safeURL(row.url);
-      if(!url){skipped++;return}
-      items.push({id:keygen(),name:clean(row.title)||url.hostname||'本机文件',url:url.href,f,at:Number(row.dateAdded)||Date.now(),ico:-1});
-    }
-    function walk(nodes,parent){
-      for(const node of nodes){
-        if(node.url)addBookmark(node,parent);
-        else if(node.children)walk(node.children,addFolder(node.title,parent));
-      }
-    }
-    if(Array.isArray(payload.tree)){
-      for(const root of payload.tree)walk(root.children||[],'');
-    }else{
-      for(const row of payload.bookmarks){
-        let parent='';
-        for(const name of Array.isArray(row.folderPath)?row.folderPath:[]){
-          const key=JSON.stringify([parent,name]);
-          if(!paths.has(key))paths.set(key,addFolder(name,parent));
-          parent=paths.get(key);
-        }
-        addBookmark(row,parent);
-      }
-    }
-    return {format:1,id:seed.id,rev:0,items,folders,icons:[],prefs:{...db.prefs,closed:[]},skipped};
-  }
   function libraryFromNetscape(htmlText){
     const doc=new DOMParser().parseFromString(htmlText,'text/html');
-    const bookmarks=[];
-    const walk=(node,path)=>{
+    const root={children:[]};
+    const visited=new Set();
+    const walk=(node,parent)=>{
+      if(visited.has(node))return;
+      visited.add(node);
       for(const child of node.children){
         if(child.tagName==='DT'){
           const folder=child.querySelector(':scope > h3');
           const link=child.querySelector(':scope > a');
           const nested=child.querySelector(':scope > dl');
           if(folder){
-            const next=path.concat(clean(folder.textContent)||'未命名文件夹');
+            const next={title:folder.textContent,children:[]};
+            parent.children.push(next);
             const dl=nested||child.nextElementSibling;
             if(dl&&dl.tagName==='DL')walk(dl,next);
           }else if(link){
-            bookmarks.push({title:clean(link.textContent),url:link.getAttribute('href'),folderPath:path,dateAdded:Number(link.getAttribute('add_date')||0)*1000});
+            parent.children.push({title:link.textContent,url:link.getAttribute('href'),dateAdded:Number(link.getAttribute('add_date')||0)*1000});
           }
-        }else if(child.tagName==='DL')walk(child,path);
-        else if(child.tagName==='P')walk(child,path);
+        }else if(child.tagName==='DL'||child.tagName==='P')walk(child,parent);
       }
     };
-    walk(doc.body,[]);
-    return libraryFromChrome({bookmarks});
+    walk(doc.body,root);
+    return libraryFromChrome({tree:[root]},db.prefs);
   }
   function parseImport(text,name=''){
     const trimmed=String(text||'').trim();
@@ -1248,7 +1259,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if(!Array.isArray(data.icons))data.icons=[];
         return validate(data);
       }
-      if(data.format==='chrome-bookmarks'||Array.isArray(data.bookmarks))return validate(libraryFromChrome(data));
+      if(data.format==='chrome-bookmarks'||Array.isArray(data.bookmarks))return validate(libraryFromChrome(data,db.prefs));
       throw Error('无法识别这个 JSON 文件');
     }
     const embedded=trimmed.match(/<script id="data" type="application\/json">([\s\S]*?)<\/script>/);
@@ -1260,33 +1271,132 @@ document.addEventListener('DOMContentLoaded', () => {
     if(/<a\s/i.test(trimmed)&&(/bookmarks/i.test(trimmed)||/\.html?$/i.test(name)))return validate(libraryFromNetscape(trimmed));
     throw Error('无法识别这个文件');
   }
+  function tooLarge(library){
+    return inExtension&&new Blob([JSON.stringify(library)]).size>=chrome.storage.local.QUOTA_BYTES;
+  }
+  function conflictDetails(plan,source){
+    if(!plan.conflicts)return '';
+    const describe=(item,folders)=>{
+      const names=[];
+      for(let id=item.f;id;id=folders.get(id).p)names.unshift(clean(folders.get(id).name));
+      return esc((clean(item.name)||'未命名')+' · '+(names.join(' / ')||'未分类'));
+    };
+    const index=data=>new Map(data.folders.map(f=>[f.id,f]));
+    const kept=index(plan.library),incoming=index(source);
+    return `<details class="conflicts">
+      <summary>同一网址的名称或文件夹不同${plan.conflicts>plan.samples.length?'（前 '+plan.samples.length+' 条）':''}</summary>
+      ${plan.samples.map(pair=>`<div>
+        <bdi>${esc(pair.incoming.url)}</bdi>
+        <p>保留　${describe(pair.existing,kept)}</p>
+        <p>来源　${describe(pair.incoming,incoming)}</p>
+      </div>`).join('')}
+    </details>`;
+  }
+  async function commitImport(result,message){
+    if(saving)return problem('正在保存上一次修改，请稍后再试。');
+    const {items,folders,icons,prefs}=result;
+    const next={...db,items,folders,icons,prefs,rev:Math.max(Date.now(),db.rev+1)};
+    if(tooLarge(next))return problem('导入后将超出本地存储空间。请精简备份，当前书签库未更改。');
+    // Keep the current library and undo history intact until storage succeeds.
+    saving=true;status();
+    modal.inert=true;
+    modal.oncancel=e=>e.preventDefault();
+    try{
+      if(inExtension){
+        const committed=await withLibraryLock(async (latest,capture)=>{
+          if(latest.rev!==db.rev){
+            deferredChange={next:latest,capture};
+            return false;
+          }
+          await chrome.storage.local.set({library:next});
+          return true;
+        });
+        if(!committed)return;
+      }else{
+        localStorage.setItem(backupKey,JSON.stringify(next));
+      }
+      rememberEdit();
+      db=next;savedCount=next.items.length;writable=true;
+      scope='all';q.value='';hiddenGroups.clear();selecting=false;picked.clear();
+      modal.close();render();
+      toast(message,'undo','撤销',8000);
+    }catch{
+      problem('导入保存失败，请检查本地存储空间。当前书签库未更改。');
+    }finally{
+      modal.inert=false;modal.oncancel=null;
+      finishSave();
+    }
+  }
+  function previewImport(source,label,mode='smart',refreshed=false){
+    showDialog('download','导入预览',`
+      <p class="importSource">${esc(label)}</p>
+      <p class="note">${source.items.length} 条书签 · ${source.folders.length} 个文件夹${Number.isInteger(source.skipped)&&source.skipped>0?' · 已跳过 '+source.skipped+' 个无效网址':''}</p>
+      <div class="importModes" role="radiogroup" aria-label="导入方式">
+        ${[['smart','智能合并'],['add','仅导入新增'],['replace','完全覆盖']].map(([value,name])=>`
+          <label><input type="radio" name="importMode" value="${value}" ${mode===value?'checked':''}>${name}</label>`).join('')}
+      </div>
+      <div id="importPreview" aria-live="polite"></div>
+      ${refreshed?'<p class="note">书签库有更新，已重新计算，请核对后再确认。</p>':''}
+    `,'confirmImport','确认合并');
+    const form=$('#editor'),submit=form.querySelector('[type=submit]');
+    let plan;
+    function update(){
+      mode=form.elements.importMode.value;
+      const replace=mode==='replace',smart=mode==='smart';
+      $('#err').textContent='';
+      submit.className=replace?'danger':'primary';
+      if(replace){
+        submit.disabled=false;submit.textContent='下一步';
+        $('#importPreview').innerHTML=`
+          <p class="replaceWarning">将替换星屿现有的 ${db.items.length} 条书签和 ${db.folders.length} 个文件夹。</p>
+          <p class="note">按来源原样恢复，保留来源中的重复书签。当前账号信息和访问记录会被清除。</p>`;
+        return;
+      }
+      plan=planMerge(db,source,smart,drawings);
+      const {added,addedFolders,updated,duplicates,conflicts,library}=plan;
+      const changed=added||addedFolders||updated;
+      submit.disabled=!changed||tooLarge(library);
+      submit.textContent=!changed?'无需导入':smart?'确认合并':'导入新增';
+      $('#importPreview').innerHTML=`
+        <p class="importHint">${smart?'按网址去重，保留已有名称和位置，补齐星标、空名称和缺失图标。':'只添加新网址和需要的文件夹，已有书签保持不变。'}</p>
+        <div class="importStats">${[[added,'新增'],[duplicates,'重复'],[conflicts,'冲突']].map(([n,label])=>`<span><strong>${n}</strong>${label}</span>`).join('')}</div>
+        ${conflictDetails(plan,source)}
+        <p class="importResult">${changed?'导入后共 '+library.items.length+' 条书签，'+library.folders.length+' 个文件夹':'没有需要导入的内容'}</p>
+        <p class="note">${[addedFolders?'新增 '+addedFolders+' 个文件夹':'',updated?'补齐 '+updated+' 条书签信息':'','已有账号和访问记录保留'].filter(Boolean).join(' · ')}</p>`;
+      if(changed&&submit.disabled)problem('合并后将超出本地存储空间，请精简备份。');
+    }
+    form.onchange=update;
+    form.onsubmit=e=>{
+      e.preventDefault();
+      if(submit.disabled)return;
+      if(mode==='replace'){
+        showDialog('trash','确认完全覆盖？',`
+          <p>将用「${esc(label)}」的 ${source.items.length} 条书签和 ${source.folders.length} 个文件夹替换当前星屿书签库。</p>
+          <p class="note">当前 ${db.items.length} 条书签及其账号、访问记录将被移除。建议先导出备份。Chrome 原始书签不会改变。</p>
+        `,'replaceImport','确认覆盖',true);
+        refreshImport=()=>previewImport(source,label,'smart',true);
+        $('#editor').onsubmit=ev=>{
+          ev.preventDefault();
+          commitImport(source,'已覆盖导入 '+source.items.length+' 条书签');
+        };
+        return;
+      }
+      const message=[plan.added?'新增 '+plan.added+' 条书签':'',plan.updated?'补齐 '+plan.updated+' 条书签信息':'',plan.addedFolders?'新增 '+plan.addedFolders+' 个文件夹':''].filter(Boolean).join('，');
+      commitImport(plan.library,message);
+    };
+    refreshImport=()=>previewImport(source,label,mode,true);
+    update();
+  }
   async function prepareImport(button,file){
     button.disabled=true;
     try{
       const next=file
         ? withoutLocalDetails(parseImport(await file.text(),file.name))
-        : validate(libraryFromChrome({tree:await chrome.bookmarks.getTree()}));
+        : validate(libraryFromChrome({tree:await chrome.bookmarks.getTree()},db.prefs));
       if(!button.isConnected||!modal.open)return;
       if(!next.items.length)throw Error('没有可导入的有效书签，当前书签库未更改。');
-      if(inExtension&&new Blob([JSON.stringify(next)]).size>=chrome.storage.local.QUOTA_BYTES){
-        throw Error('导入的数据超出本地存储空间，请精简备份。当前书签库未更改。');
-      }
-      const from=file?'「'+esc(file.name)+'」':' Chrome ';
-      const replacing=db.items.length>0||db.folders.length>1||db.folders[0]?.name!==seed.folders[0]?.name;
-      showDialog('download','确认导入',`
-        <p>从${from}导入 ${next.items.length} 条书签和 ${next.folders.length} 个文件夹。</p>
-        ${Number.isInteger(next.skipped)&&next.skipped>0?`<p class="note">已跳过 ${next.skipped} 条不支持或无效的网址。</p>`:''}
-        ${replacing?`<p class="note">这会替换星屿现有的 ${db.items.length} 条书签和全部文件夹。建议先导出备份，导入后可在本页撤销。</p>`:''}
-        <p class="note">Chrome 中的原始书签不会改变。</p>
-      `,'confirmImport',replacing?'替换并导入':'确认导入',replacing);
-      $('#editor').onsubmit=e=>{
-        e.preventDefault();
-        modal.close();
-        mutate(()=>{
-          db.items=next.items;db.folders=next.folders;db.prefs=next.prefs;db.icons=next.icons;
-          scope='all';q.value='';hiddenGroups.clear();selecting=false;picked.clear();
-        },'已导入 '+next.items.length+' 条书签');
-      };
+      if(tooLarge(next))throw Error('导入的数据超出本地存储空间，请精简备份。当前书签库未更改。');
+      previewImport(next,file?file.name:'Chrome 书签');
     }catch(err){
       const invalid=err instanceof SyntaxError||err instanceof TypeError||!err.message;
       if(button.isConnected)problem(invalid?'无法识别书签数据，请检查文件格式。':err.message);
@@ -1376,7 +1486,8 @@ document.addEventListener('DOMContentLoaded', () => {
       <button class="secondary wide" type="button" data-act="cardEffects">${icon('cube')}3D 卡片<span class="currentStyle">${cards3D?cardStyles[cardStyle]:'已关闭'}</span>${icon('next')}</button>
       <label class="setting"><span><strong>星空动效</strong><p class="note">极光、环星轨迹与魔法星盘。点击天空可召唤流星雨</p></span><input class="switch" id="fx" type="checkbox" ${activeMotion()?'checked':''}></label>
       <label class="setting"><span><strong>光标星尘</strong><p class="note">在星空动效开启时显示鼠标拖尾</p></span><input class="switch" id="trail" type="checkbox" ${db.prefs.trail!==false?'checked':''}></label>
-      <label class="setting"><span><strong>在新标签页打开</strong><p class="note">打开网址时保留当前书签页</p></span><input class="switch" id="newTab" type="checkbox" ${!db.prefs.same?'checked':''}></label>
+      <label class="setting"><span><strong>在新标签页打开书签</strong><p class="note">打开网址时保留当前书签页</p></span><input class="switch" id="newTab" type="checkbox" ${!db.prefs.same?'checked':''}></label>
+      ${inExtension?`<label class="setting"><span><strong>自动收集 Chrome 新收藏</strong><p class="note">仅添加新网址。两边的编辑和删除互不影响。</p></span><input class="switch" id="collectChrome" type="checkbox" ${collectChrome?'checked':''}></label>`:''}
       <hr class="rule">
       <div class="sectionHeading">本地数据<button type="button" data-act="purge" class="mini" ${n?'':'disabled'}>清空访问记录</button></div>
       <p class="note">${writable?'修改自动保存在本机浏览器中。':'自动保存失败，请先导出备份。'}${inExtension?'卸载插件前请导出备份。':''} 按 ⌘ / Ctrl + K 搜索，按 ⌘ / Ctrl + Z 撤销。</p>
@@ -1387,6 +1498,17 @@ document.addEventListener('DOMContentLoaded', () => {
     $('#fx').onchange=e=>{db.prefs.animate=e.target.checked;persist();anim()};
     $('#trail').onchange=e=>{db.prefs.trail=e.target.checked;if(!db.prefs.trail)traces=[];persist()};
     $('#newTab').onchange=e=>{db.prefs.same=!e.target.checked;persist();render()};
+    if(inExtension)$('#collectChrome').onchange=async ({target})=>{
+      target.disabled=true;
+      try{
+        await chrome.storage.local.set({collectChrome:target.checked});
+        collectChrome=target.checked;
+        if(target.isConnected)$('#err').textContent='';
+      }catch{
+        target.checked=collectChrome;
+        if(target.isConnected)problem('无法保存自动收集设置，请重试。');
+      }finally{target.disabled=false}
+    };
   }
   function copy(text,ok='已复制',manual=true) {
     const fallback=()=>{

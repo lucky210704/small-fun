@@ -1,8 +1,17 @@
 'use strict';
 
+// The new tab pages and the service worker share an extension origin.
+// Serialize read-modify-write operations so a stale tab cannot erase a capture.
+function withLibraryLock(work) {
+  return navigator.locks.request('astra-library', async () => {
+    const { library, capture, collectChrome } = await chrome.storage.local.get(['library', 'capture', 'collectChrome']);
+    return work(library === undefined ? emptyLibrary : validate(library), capture, collectChrome !== false);
+  });
+}
+
 // Keep the JSON format used by the original exporter, including the full tree
 // for "all" so that importing it can restore empty and identically named folders.
-async function readChromeBookmarks(page = null) {
+async function readChromeBookmarks(page = null, createdIds = null) {
   const tree = await chrome.bookmarks.getTree();
   const bookmarks = [];
   const target = page && normalizeUrl(page.url);
@@ -21,7 +30,10 @@ async function readChromeBookmarks(page = null) {
   function walk(nodes, folderPath) {
     for (const node of nodes) {
       if (!node.url) {
-        walk(node.children || [], node.title ? [...folderPath, node.title] : folderPath);
+        const name = node.title || (createdIds && node.parentId ? '未命名文件夹' : '');
+        walk(node.children || [], name ? [...folderPath, name] : folderPath);
+      } else if (createdIds && (!createdIds.has(node.id) || !safeURL(node.url))) {
+        continue;
       } else if (!page || normalizeUrl(node.url) === target) {
         bookmarks.push({
           id: node.id,

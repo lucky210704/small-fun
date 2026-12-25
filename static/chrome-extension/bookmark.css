@@ -260,6 +260,32 @@ dialog .rule {height:1px;border:none;margin:19px 0;background:var(--line)}
 .sectionHeading {justify-content:space-between}
 .sectionHeading .mini {width:auto;color:var(--accent);font-size:13px;padding:0 7px}
 .sectionHeading .mini:disabled {color:var(--dim)}
+.importSource {color:var(--fg);font-size:15px;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.importSource+.note {margin-top:3px}
+.importModes,.importStats {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--line);border-radius:14px}
+.importModes {padding:4px;margin:19px 0 11px;background:#050c205e;gap:3px}
+.importModes label {position:relative;display:grid;place-items:center;color:var(--muted);font-size:13px;border-radius:10px;padding:9px 0;cursor:pointer}
+.importModes input {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.importModes label:hover {color:var(--fg)}
+.importModes label:has(:checked) {color:var(--fg);background:rgba(var(--tint),.22);box-shadow:inset 0 0 0 1px rgba(var(--tint),.38)}
+.importModes label:has(:focus-visible) {outline:2px solid var(--ice)}
+.importModes label:has([value=replace]:checked) {color:#ffbdc9;background:#ff7b991f;box-shadow:inset 0 0 0 1px #ff9cb044}
+.importHint {font-size:13px}
+.importStats {padding:13px 0;margin:16px 0;background:rgba(var(--tint),.06)}
+.importStats span {display:grid;justify-items:center;gap:4px;color:var(--muted);font-size:12px}
+.importStats span+span {border-left:1px solid var(--line)}
+.importStats strong {font-size:clamp(18px,5vw,23px);line-height:1.25;color:var(--fg);font-weight:600;font-variant-numeric:tabular-nums}
+.importStats span:first-child strong {color:var(--ice)}
+.importStats span:last-child strong {color:var(--gold)}
+.conflicts {margin-bottom:15px;font-size:13px;overflow-wrap:anywhere}
+.conflicts summary {color:var(--gold);cursor:pointer}
+.conflicts div {padding-top:9px;margin-top:9px;border-top:1px solid var(--line)}
+.conflicts bdi {color:var(--ice)}
+.conflicts p {font-size:13px}
+.conflicts p+p {color:var(--muted)}
+.importResult {color:var(--fg);font-weight:540}
+.importResult+.note {margin-top:3px}
+.replaceWarning {color:var(--bad)}
 .palette {display:grid;grid-template-columns:repeat(3,1fr);gap:11px;margin:9px 0 21px}
 .palette button {flex-direction:column;gap:4px;overflow:hidden;padding:3px 3px 6px;color:var(--muted);border-radius:12px;font-size:13px;border:1px solid transparent}
 .palette button:hover {background:#ffffff0b}
