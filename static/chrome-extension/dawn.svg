@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" fill="none">
+  <defs>
+    <linearGradient id="base" x2=".8" y2="1">
+      <stop stop-color="#c6dafc"/><stop offset=".45" stop-color="#f4f6ff"/><stop offset="1" stop-color="#dfe6ff"/>
+    </linearGradient>
+    <radialGradient id="warm">
+      <stop stop-color="#ffe4d2"/><stop offset=".56" stop-color="#ffdee7" stop-opacity=".72"/><stop offset="1" stop-color="#f2d4f9" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="mint">
+      <stop stop-color="#aee6ee"/><stop offset="1" stop-color="#c1f9fc" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ribbon" x1="0" y1="1" x2=".9" y2="0">
+      <stop stop-color="#c3c6ff"/><stop offset=".41" stop-color="#dbd9ff"/><stop offset=".7" stop-color="#e8eaff"/><stop offset="1" stop-color="#fff2e7"/>
+    </linearGradient>
+    <linearGradient id="wave" x1=".75" y1="1" x2=".27" y2="0">
+      <stop stop-color="#b7caff"/><stop offset=".5" stop-color="#c3e4ff"/><stop offset=".9" stop-color="#ebfbff"/><stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="1" x2="1" y2="0">
+      <stop stop-color="#fff" stop-opacity=".22"/><stop offset=".54" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity=".15"/>
+    </linearGradient>
+    <filter id="soft" x="-.3" y="-.3" width="1.6" height="1.6"><feGaussianBlur stdDeviation="44"/></filter>
+  </defs>
+  <path fill="url(#base)" d="M0 0h1600v1000H0z"/>
+  <ellipse fill="url(#warm)" cx="1400" cy="220" rx="735" ry="580"/>
+  <ellipse fill="url(#mint)" cx="34" cy="690" rx="635" ry="570"/>
+  <path fill="url(#wave)" opacity=".31" d="M-90 537C306 366 202 90 688-51H-90Z"/>
+  <path stroke="url(#rim)" opacity=".65" d="M-90 537C306 366 202 90 688-51"/>
+  <path stroke="#b1adef" stroke-width="55" opacity=".28" filter="url(#soft)" d="M121 1100C641 765 1252 942 1712 125"/>
+  <path fill="url(#ribbon)" opacity=".77" stroke="url(#rim)" stroke-width="2" d="M120 1100C641 765 1280 992 1712 125V1100Z"/>
+  <path fill="url(#wave)" opacity=".45" stroke="url(#rim)" d="M470 1095C852 825 1447 900 1670 447V1100Z"/>
+  <path fill="url(#wave)" opacity=".62" stroke="url(#rim)" stroke-width="2" d="M-90 565C297 928 677 682 1220 1112H-90Z"/>
+  <path fill="url(#ribbon)" opacity=".42" stroke="url(#rim)" d="M-50 740C246 931 458 826 819 1051H-50Z"/>
+</svg>

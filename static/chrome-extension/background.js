@@ -1,15 +1,16 @@
 'use strict';
 
-importScripts('bookmark-data.js', 'chrome-bookmarks.js');
+importScripts('bookmark-data.js', 'chrome-bookmarks.js', 'updates.js');
 
 const libraryUrl = chrome.runtime.getURL('bookmark.html');
 const newTabUrl = chrome.runtime.getURL(chrome.runtime.getManifest().chrome_url_overrides.newtab);
 let opening = false;
 
 async function openLibrary(tab) {
+  const { simpleNewTab } = await chrome.storage.local.get('simpleNewTab');
   const pages = await chrome.runtime.getContexts({
     contextTypes: ['TAB'],
-    documentUrls: [libraryUrl, newTabUrl]
+    documentUrls: simpleNewTab === false ? [libraryUrl, newTabUrl] : [libraryUrl]
   });
   // Chrome reports an overridden tab as chrome://newtab/ in the tab strip.
   if (pages.some(page => page.tabId === tab.id)) return;

@@ -3,11 +3,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   const inExtension=location.protocol==='chrome-extension:';
   // Chrome's new-tab override is fixed in the manifest. Resolve its preference
   // before starting the library. The toolbar opens bookmark.html without a query.
-  let newTabFailed=false;
-  if(inExtension&&location.search==='?newtab'&&performance.getEntriesByType('navigation')[0]?.type!=='back_forward'){
+  let newTabFailed=false,simpleMode=false;
+  if(inExtension&&location.search==='?newtab'){
     try{
-      const {showOnNewTab}=await chrome.storage.local.get('showOnNewTab');
-      if(showOnNewTab===false){
+      const {showOnNewTab,simpleNewTab}=await chrome.storage.local.get(['showOnNewTab','simpleNewTab']);
+      simpleMode=simpleNewTab!==false;
+      if(showOnNewTab===false&&performance.getEntriesByType('navigation')[0]?.type!=='back_forward'){
         const tab=await chrome.tabs.getCurrent();
         if(!Number.isInteger(tab?.id))throw Error();
         // chrome://newtab/ would invoke the override again. Always target our
@@ -22,7 +23,15 @@ document.addEventListener('DOMContentLoaded', async () => {
   const all = s => Array.from(document.querySelectorAll(s));
   const html = document.documentElement, body = document.body;
   const q = $('#query'), modal = $('#modal'), pop = $('#pop'), groups = $('#groups');
+  const launchpad=$('#launchpad');
+  if(simpleMode){
+    html.dataset.start='glass';
+    document.title='星屿 · 常用网站';
+    $('#hero').setAttribute('aria-label','时间和日期');
+    $('#openLibrary').hidden=launchpad.hidden=false;
+  }
   const icons = {
+    library:'<path d="M4 4v16M8 4v16M12 7v13M16 4l4 16" stroke-width="2.2"/>',
     lock:'<rect x="4.5" y="10" width="15" height="11" rx="2.5"/><path d="M7.5 10V7a4.5 4.5 0 0 1 9 0v3M12 14v3"/>',
     cube:'<path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5"/>',
     grid:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
@@ -117,10 +126,29 @@ document.addEventListener('DOMContentLoaded', async () => {
     el.title=writable?'数据保存在当前浏览器，点击导出备份':'自动保存失败，点击导出备份';
   }
   // Per-browser switches stay outside imported/exported library preferences.
-  const browserPrefs={showOnNewTab:true,collectChrome:true};
+  const browserPrefs={showOnNewTab:true,simpleNewTab:true,collectChrome:true,autoCheckUpdates:true,autoDownloadUpdates:true};
+  let updateState={};
   let savedCount=0, writeToken=0, deferredChange=null;
   function capturedOnly(next,capture){
     return capture?.rev===next.rev&&capture.base<=db.rev&&next.rev>db.rev;
+  }
+  // A click in another tab must not dismiss an editor, clear its undo stack,
+  // or overwrite a simultaneous click. A run of visit-only revisions can be
+  // merged without replacing the objects held by open forms.
+  function receiveVisits(next){
+    const changes=next.visits;
+    if(!writable||changes?.rev!==next.rev||changes.base>db.rev||next.rev<=db.rev)return false;
+    const byId=new Map(next.items.map(row=>[row.id,row]));
+    for(const snapshot of [db,...edits]){
+      for(const item of snapshot.items){
+        const row=byId.get(item.id);
+        if(row?.url===item.url&&row.hits>(item.hits||0)){
+          item.hits=row.hits;item.seen=row.seen;
+        }
+      }
+    }
+    db.rev=next.rev;
+    return true;
   }
   function receiveCaptures(next,localEdits=false){
     const incoming={...next,items:next.items.slice(savedCount)};
@@ -141,20 +169,27 @@ document.addEventListener('DOMContentLoaded', async () => {
     if(!next||next.rev<=db.rev)return;
     if(saving){deferredChange={next,capture};return}
     validate(next);
+    if(receiveVisits(next)){
+      if(modal.open&&refreshImport)refreshImport();
+      if(simpleMode||scope==='recent'||db.prefs.sort==='popular')render();
+      else nav();
+      return;
+    }
     const automatic=capturedOnly(next,capture);
     let message='已同步其他标签页的修改';
     if(automatic){
       const added=receiveCaptures(next,!writable);
       message='已从 Chrome 收集 '+added+' 条新书签';
     }else{
-      db=next;savedCount=db.items.length;
+      db=next;delete db.visits;savedCount=db.items.length;
       writable=true;edits=[];hiddenGroups.clear();
     }
     if(modal.open){
       if(refreshImport)refreshImport();
       else if(!automatic||['selectFolders','confirm'].includes(dialogContext))modal.close();
     }
-    render();toast(message);
+    render();
+    if(!simpleMode)toast(message);
   }
   function finishSave(){
     saving=false;status();
@@ -172,7 +207,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if(inExtension){
         await privateSpaces.withCurrentLibrary(async (latest,capture,save)=>{
           if(token!==writeToken)return;
-          if(latest.rev!==db.rev){
+          if(latest.rev!==db.rev&&!receiveVisits(latest)){
             if(!capturedOnly(latest,capture)){
               // Do not overwrite an unrelated edit made in another tab.
               deferredChange={next:latest,capture,conflict:true};
@@ -219,18 +254,23 @@ document.addEventListener('DOMContentLoaded', async () => {
       isPrivate=!!unlocked;
       $('#lockSpace').hidden=!isPrivate;
       const keys=Object.keys(browserPrefs);
-      const {library,...settings}=await chrome.storage.local.get(isPrivate?keys:['library',...keys]);
+      const {library,updateState:updates,...settings}=await chrome.storage.local.get([...keys,'updateState',...(isPrivate?[]:['library'])]);
+      showUpdateState(updates);
       if(isPrivate)db=unlocked;
       else if(library!==undefined)db=validate(library);
+      delete db.visits;
       savedCount=db.items.length;
       for(const key of keys)browserPrefs[key]=settings[key]!==false;
       chrome.storage.local.onChanged.addListener(changes=>{
+        if(changes.updateState)showUpdateState(changes.updateState.newValue);
         for(const key of keys){
           if(!changes[key])continue;
           browserPrefs[key]=changes[key].newValue!==false;
           const input=$('#'+key);
           if(input)input.checked=browserPrefs[key];
         }
+        if(changes.autoCheckUpdates&&$('#autoDownloadUpdates'))$('#autoDownloadUpdates').disabled=!browserPrefs.autoCheckUpdates;
+        if(changes.simpleNewTab&&$('#simpleLabel'))$('#simpleLabel').textContent=browserPrefs.simpleNewTab?'已开启':'已关闭';
         if(!isPrivate)acceptChange(changes.library?.newValue,changes.capture?.newValue);
       });
       // A restored or frozen tab may have missed the session notification.
@@ -308,27 +348,32 @@ document.addEventListener('DOMContentLoaded', async () => {
     const t=n(d.getHours())+':'+n(d.getMinutes()), el=$('#clock');
     if(el.dateTime!==t) {
       el.dateTime=t;el.setAttribute('aria-label',t);
-      el.innerHTML=[...t].map(v=>v===':'?'<i class="colon"></i>':`<svg viewBox="0 0 52 80" aria-hidden="true"><path d="${digitPaths[v]}" fill="none" stroke="#f6f9ff" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`).join('');
+      if(simpleMode)el.textContent=t;
+      else el.innerHTML=[...t].map(v=>v===':'?'<i class="colon"></i>':`<svg viewBox="0 0 52 80" aria-hidden="true"><path d="${digitPaths[v]}" fill="none" stroke="#f6f9ff" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`).join('');
       $('#date').innerHTML=`${d.getFullYear()}年${d.getMonth()+1}月${d.getDate()}日<small>·</small>星期${'日一二三四五六'[d.getDay()]}`;
     }
   }
-  tick();setInterval(tick,2500);
+  function refreshClock(){
+    tick();
+    setTimeout(refreshClock,60000-Date.now()%60000);
+  }
+  refreshClock();
   if(!/Mac|iPhone|iPad/.test(navigator.platform))$('#shortcut').textContent='Ctrl K';
 
   // Celestial layers share one clock and stop rendering beyond the panorama.
   const canvas=$('#space'), ctx=canvas.getContext('2d');
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
-  const activeMotion=()=>db.prefs.animate??!reduced.matches;
+  const activeMotion=()=>simpleMode?db.prefs.startEffects!==false&&!reduced.matches:db.prefs.animate??!reduced.matches;
   let tiltCard=null,tiltFrame=0,tiltX=0,tiltY=0;
   const PI=Math.PI, TAU=PI*2, {sin,cos,abs,pow}=Math;
   const clamp=v=>Math.max(0,Math.min(v,1));
   let cw=0,ch=0,raf=0,last=0,epoch=0,shoot=[],motionVisible=true,skyMap;
-  const dust=Array.from({length:182},(_,i)=>({x:Math.random(),y:Math.random(),r:.4+Math.random()*1.2,f:Math.random()*TAU,i}));
+  const dust=simpleMode?[]:Array.from({length:182},(_,i)=>({x:Math.random(),y:Math.random(),r:.4+Math.random()*1.2,f:Math.random()*TAU,i}));
   function surface(w,h){
     const c=document.createElement('canvas');c.width=w;c.height=h;return c;
   }
   // Pre-render small glow maps instead of blurring the whole page.
-  const glows=['#61cfff','#c48bff','#ffb696','#63ffdb','#ff829f'].map(color=>{
+  const glows=simpleMode?[]:['#61cfff','#c48bff','#ffb696','#63ffdb','#ff829f'].map(color=>{
     const img=surface(96,96),p=img.getContext('2d'),g=p.createRadialGradient(48,48,0,48,48,48);
     for(const [s,hex] of [[0,'ff'],[.075,'d6'],[.21,'75'],[.44,'30'],[.73,'0e'],[1,'00']])g.addColorStop(s,color+hex);
     p.fillStyle=g;p.fillRect(0,0,96,96);return img;
@@ -352,6 +397,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     c.strokeStyle=color;c.globalAlpha=clamp(opacity);c.stroke();
   }
   function resizeSky(){
+    if(simpleMode)return;
     const d=Math.min(1.65,devicePixelRatio);
     cw=canvas.clientWidth;ch=canvas.clientHeight;
     canvas.width=Math.round(cw*d);canvas.height=Math.round(ch*d);ctx.setTransform(d,0,0,d,0,0);
@@ -650,14 +696,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     if(traces.length||flashes.length)illuminate();
   }
   document.addEventListener('pointermove',e=>{
-    if(!activeMotion()||e.pointerType!=='mouse'||e.buttons||modal.open||db.prefs.trail===false)return;
+    if(simpleMode||!activeMotion()||e.pointerType!=='mouse'||e.buttons||modal.open||db.prefs.trail===false)return;
     const t=performance.now();if(t-previousMove<11)return;previousMove=t;
     traces.push({x:e.clientX,y:e.clientY,t,j:Math.random()*30-15,k:Math.random()*48-12,color:Math.random()>.53?1:0,h:Math.random()>.6?1.8+Math.random()*2.8:0});
     if(traces.length>31)traces.shift();
     illuminate();
   },{passive:true});
   document.addEventListener('click',e=>{
-    if(!e.detail||!activeMotion()||modal.open||!pop.hidden||e.target.closest('dialog,#pop,#searchbar,#shade'))return;
+    if(simpleMode||!e.detail||!activeMotion()||modal.open||!pop.hidden||e.target.closest('dialog,#pop,#searchbar,#shade'))return;
     const x=e.clientX,y=e.clientY;
     if(e.target.closest('#hero')){
       if(prevTap&&performance.now()-prevTap<330)return;
@@ -669,6 +715,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     const on=activeMotion();
     html.classList.toggle('still',!on);
     if(!on||reduced.matches||document.hidden)resetCardTilt();
+    if(simpleMode){
+      $('#almanac').title='';
+      return;
+    }
     $('#almanac').title=on?'点击召唤流星雨':'';
     const m=$('#motion');m.title=on?'暂停星空动效':'开启星空动效';m.setAttribute('aria-label',m.title);
     m.classList.toggle('off',!on);m.innerHTML=icon(on?'magic':'pause');
@@ -681,11 +731,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     if(!on||document.hidden)resetLight();
   }
   resizeSky();
-  new IntersectionObserver(e=>{motionVisible=e[0].isIntersecting;anim()}).observe(canvas);
+  if(!simpleMode)new IntersectionObserver(e=>{motionVisible=e[0].isIntersecting;anim()}).observe(canvas);
   document.addEventListener('visibilitychange',()=>{tick();anim()});
   reduced.addEventListener('change',()=>{anim();updatePreviewHint()});
 
   function topState(){
+    if(simpleMode)return;
     body.classList.toggle('scrolled',scrollY>36);
     body.classList.toggle('compact',scrollY>$('#hero').offsetHeight*.624-64);
     $('#back').hidden=scrollY<440;
@@ -792,6 +843,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
   function render(){
     resetCardTilt();
+    if(simpleMode){
+      startPage.render(launchpad,db,{badge,esc,icon});
+      anim();status();closeMenu();
+      return;
+    }
     applyCardSettings();
     if(!folder(scope)&&!Object.hasOwn(pages,scope)&&scope!=='loose')scope='all';
     html.dataset.theme=db.prefs.theme||0;
@@ -897,7 +953,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   function trackCardTilt(root){
     root.addEventListener('pointermove',e=>{
       if(!activeMotion())return;
-      const el=e.target.closest('.card,.previewCard');
+      const el=e.target.closest('.card,.previewCard,.quickTile');
       if(!el)return;
       if(root===groups&&db.prefs.view==='list'){
         const box=el.getBoundingClientRect();
@@ -905,7 +961,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         el.style.setProperty('--my',e.clientY-box.top+'px');
         return;
       }
-      if(!root.dataset.cardFx||e.pointerType==='touch'||e.buttons||reduced.matches||document.hidden)return;
+      if((root!==launchpad&&!root.dataset.cardFx)||e.pointerType==='touch'||e.buttons||reduced.matches||document.hidden)return;
       if(tiltCard!==el){resetCardTilt();tiltCard=el}
       tiltX=e.clientX;tiltY=e.clientY;
       if(!tiltFrame)tiltFrame=requestAnimationFrame(paintCardTilt);
@@ -915,7 +971,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
     root.addEventListener('pointercancel',resetCardTilt);
   }
-  trackCardTilt(groups);
+  trackCardTilt(simpleMode?launchpad:groups);
   window.addEventListener('blur',resetCardTilt);
 
   // Commands and editors
@@ -942,6 +998,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
   function bookMenu(el,id,at){
     const b=book(id);if(!b)return;
+    if(simpleMode){
+      menu(el,[['edit','edit','编辑书签',id],['copy','link','复制网址',id],null,['hideTile','close','从常用中隐藏',id]],at);
+      return;
+    }
     const peers=contents(b.f),index=peers.indexOf(b);
     menu(el,[
       ['edit','edit','编辑书签',id],
@@ -1019,7 +1079,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       <hr class="rule">
       <label class="field"><span class="label">登录账号（可选）</span><input type="text" spellcheck="false" autocomplete="off" id="user" placeholder="仅填写用户名或邮箱，请勿输入密码" value="${esc(b?.user||'')}" maxlength="256" autocapitalize="off"></label>
       <label class="check"><input id="auto" type="checkbox" ${b?.auto?'checked':''} ${!b?.user?'disabled':''}>打开此书签时自动复制账号</label>
-      <p class="note">账号只在本机浏览器中以明文保存，重新编辑时会自动填入。打开其他网站后可粘贴登录，浏览器不允许跨站代填。</p>
+      <p class="note">账号${isPrivate?'随当前空间加密保存在本机':'只在本机浏览器中以明文保存'}，重新编辑时会自动填入。打开其他网站后可粘贴登录，浏览器不允许跨站代填。</p>
       `,'editBook',b?'保存修改':'添加书签');
     const whereEl=$('#where'),num=$('#position'),usr=$('#user'),auto=$('#auto');
     if(accountOnly)usr.focus();
@@ -1051,8 +1111,8 @@ document.addEventListener('DOMContentLoaded', async () => {
           if(scope==='recent'||scope==='stars'&&!obj.star||folder(scope)&&scope!==place||scope==='loose'&&place)scope=place||'loose';
           q.value='';
         }
-      },(b?'书签已更新':'书签已添加')+(db.prefs.sort==='hand'?'':'，手动排序可查看组内位置'));
-      if(!b)locate(obj.id);
+      },(b?'书签已更新':'书签已添加')+(simpleMode||db.prefs.sort==='hand'?'':'，手动排序可查看组内位置'));
+      if(!b&&!simpleMode)locate(obj.id);
     };
   }
   function locate(id){
@@ -1209,6 +1269,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
   // Keep account names and browsing history on this device.
   function withoutLocalDetails(data){
+    delete data.visits;
     for(const b of data.items){delete b.user;delete b.auto;delete b.seen;delete b.hits}
     return data;
   }
@@ -1233,9 +1294,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       const style=document.createElement('style');
       style.textContent=css.replace('sky.webp',art);
       page.querySelector('link[rel="stylesheet"]').replaceWith(style);
+      page.querySelector('link[href="start-page.css"]').remove();
       page.querySelector('link[rel="icon"]').remove();
       page.querySelector('script[src="chrome-bookmarks.js"]').remove();
       page.querySelector('script[src="private-spaces.js"]').remove();
+      page.querySelector('script[src="start-page.js"]').remove();
       for(const [name,code] of [['bookmark-data.js',dataJS],['bookmark.js',js]]){
         const script=page.querySelector('script[src="'+name+'"]');
         script.removeAttribute('src');
@@ -1647,15 +1710,132 @@ document.addEventListener('DOMContentLoaded', async () => {
       else toast('锁定失败，请重试或退出浏览器。');
     }
   }
+  const browserSwitch=(key,title,note)=>inExtension?`
+    <label class="setting"><span><strong>${title}</strong><p class="note">${note}</p></span><input class="switch" id="${key}" type="checkbox" ${browserPrefs[key]?'checked':''}></label>`:'';
+  const spaceEntry=()=>inExtension?`<button type="button" class="secondary wide spaceEntry" data-act="space">${icon('lock')}
+    ${isPrivate?`管理私密空间<bdi>${esc(privateSpaces.name)}</bdi>`:'进入私密空间'}${icon('next')}</button>`:'';
+  const updateEntry=()=>inExtension?`<button type="button" class="secondary wide" data-act="updates">
+    ${icon('download')}版本更新<span class="currentStyle" id="versionLabel"></span>${icon('next')}</button>`:'';
+
+  function showUpdateState(state){
+    updateState=state||{};
+    const installed=chrome.runtime.getManifest().version;
+    const available=updateState.available&&updateState.installed===installed;
+    $('#top [data-act="settings"]').classList.toggle('hasUpdate',!!available);
+    if($('#versionLabel'))$('#versionLabel').textContent=available?'新版 '+updateState.version:'v'+installed;
+    if(!$('#releaseInfo'))return;
+    const current=updateState.installed===installed;
+    const when=current&&updateState.checkedAt?new Date(updateState.checkedAt).toLocaleString('zh-CN'):'';
+    $('#lastCheck').textContent='当前版本 v'+installed+(when?' · 上次检查 '+when:'');
+    $('#releaseInfo').textContent=available?'发现新版本 v'+updateState.version:
+      current&&!updateState.error?'已是最新版本':current?'检查未完成':'尚未检查更新';
+    $('#releaseError').textContent=current?updateState.error||'':'';
+    $('#releaseNotes').textContent=available?updateState.notes||'':'';
+    const status=updateState.download?.status;
+    const message={
+      in_progress:'正在下载，请在浏览器下载记录中查看进度。',
+      complete:'新版 ZIP 已下载。',
+      interrupted:'下载已中断，请重新下载。',
+      removed:'找不到原下载文件或记录。',
+      failed:'下载未启动，请重试。'
+    };
+    $('#downloadUpdate').hidden=!available||status==='in_progress';
+    $('#downloadUpdate').textContent=status?'重新下载 ZIP':'下载新版 ZIP';
+    $('#downloadUpdate').className=status==='complete'?'secondary':'primary';
+    $('#showUpdate').hidden=!available||status!=='complete';
+    $('#installHint').hidden=!available;
+    $('#installHint').textContent=(message[status]||'')+
+      '解压后，将'+(updateState.asset?'插件':' static/chrome-extension ')+'目录里的文件覆盖到原插件目录，再到扩展程序管理页点「重新加载」。请勿卸载原插件。';
+  }
+  function updatesDialog(){
+    showDialog('download','版本更新',`
+      <div class="sectionHeading" id="releaseInfo" role="status"></div>
+      <p id="lastCheck" class="note"></p><p id="releaseError" class="note"></p>
+      <p id="releaseNotes"></p><p class="note" id="installHint" hidden></p>
+      <div class="updateButtons">
+        <button type="button" id="checkUpdate" class="secondary">检查更新</button>
+        <button type="button" id="downloadUpdate" class="primary" hidden>下载新版 ZIP</button>
+        <button type="button" id="showUpdate" class="primary" hidden>显示安装包</button>
+      </div>
+      <hr class="rule">
+      ${browserSwitch('autoCheckUpdates','自动检查更新','每天从 GitHub 检查一次正式版，不发送书签数据。')}
+      ${browserSwitch('autoDownloadUpdates','自动下载新版 ZIP','每个新版本自动下载一次，安装需手动覆盖文件。')}
+      <div class="dialogActions"><button type="button" class="secondary" data-act="settings">返回设置</button></div>
+    `,'updates');
+    bindBrowserPrefs();
+    $('#autoDownloadUpdates').disabled=!browserPrefs.autoCheckUpdates;
+    const check=$('#checkUpdate'),download=$('#downloadUpdate');
+    async function request(action,button){
+      const label=button.textContent;
+      check.disabled=download.disabled=true;
+      button.textContent=action==='check'?'检查中…':'下载中…';
+      $('#err').textContent='';
+      try{
+        if(!await chrome.runtime.sendMessage({astraUpdate:action}))throw Error();
+      }catch{
+        if(button.isConnected)problem('操作未完成，请重新加载插件后重试。');
+      }finally{
+        if(button.isConnected){
+          check.disabled=download.disabled=false;button.textContent=label;
+          showUpdateState(updateState);
+        }
+      }
+    }
+    check.onclick=()=>request('check',check);
+    download.onclick=()=>request('download',download);
+    $('#showUpdate').onclick=async ({currentTarget})=>{
+      const id=updateState.download?.id;
+      if(!Number.isInteger(id))return;
+      try{
+        const [file]=await chrome.downloads.search({id});
+        if(!file?.exists||file.state!=='complete')throw Error();
+        if(currentTarget.isConnected&&id===updateState.download?.id)chrome.downloads.show(id);
+      }catch{
+        if(currentTarget.isConnected)problem('找不到安装包，请重新下载。');
+      }
+    };
+  }
+  function startSettings(){
+    const prefs=db.prefs;
+    const chosen=startPage.theme(prefs);
+    showDialog('settings','简约页设置',`
+      ${browserSwitch('showOnNewTab','新建标签页时打开星屿','关闭后显示 Chrome 自带页面。')}
+      ${browserSwitch('simpleNewTab','使用简约模式','关闭后，新标签页打开完整书签库。')}
+      ${simpleMode?spaceEntry():''}
+      <div class="sectionHeading">背景风格</div>
+      <div class="palette startPalette">${Object.entries(startPage.themes).map(([key,name])=>
+        `<button type="button" class="${chosen===key?'chosen':''}" data-style="${key}" aria-pressed="${chosen===key}"><i></i>${name}</button>`).join('')}</div>
+      <label class="setting"><strong>显示时间和日期</strong><input class="switch" id="startClock" type="checkbox" ${prefs.startClock!==false?'checked':''}></label>
+      <label class="setting"><span><strong>轻量动效</strong><p class="note">方块悬浮、立体倾斜和柔光</p></span><input class="switch" id="startEffects" type="checkbox" ${prefs.startEffects!==false?'checked':''}></label>
+      <hr class="rule">
+      <div class="sectionHeading">常用网站${simpleMode?'<button type="button" class="mini" data-act="add">添加书签</button>':''}</div>
+      <p class="note">按当前空间内从星屿打开的次数推荐，最多 12 个。访问次数相同时优先显示最近打开或添加的书签。</p>
+      ${db.items.some(b=>b.hideOnStart)?'<button class="secondary wide" type="button" data-act="restoreTiles">恢复所有隐藏的方块</button>':''}
+      ${simpleMode?updateEntry():'<div class="dialogActions"><button type="button" class="secondary" data-act="settings">返回设置</button></div>'}
+    `,'startSettings');
+    bindBrowserPrefs();
+    const apply=()=>{
+      if(simpleMode){startPage.appearance(prefs);anim()}
+      persist();
+    };
+    const styles=all('.startPalette button');
+    for(const button of styles)button.onclick=()=>{
+      prefs.startTheme=button.dataset.style;
+      for(const el of styles){el.classList.toggle('chosen',el===button);el.setAttribute('aria-pressed',el===button)}
+      apply();
+    };
+    for(const key of ['startClock','startEffects'])$('#'+key).onchange=e=>{
+      prefs[key]=e.target.checked;apply();
+    };
+  }
   function settings(){
+    if(simpleMode)return startSettings();
     const n=db.items.filter(b=>b.seen).length;
     const {cards3D,cardStyle}=cardSettings();
-    const browserSwitch=(key,title,note)=>inExtension?`
-      <label class="setting"><span><strong>${title}</strong><p class="note">${note}</p></span><input class="switch" id="${key}" type="checkbox" ${browserPrefs[key]?'checked':''}></label>`:'';
     showDialog('settings','外观与设置',`
       ${browserSwitch('showOnNewTab','新建标签页时打开星屿','关闭后显示 Chrome 自带页面。右键底栏可隐藏页脚。')}
-      ${inExtension?`<button type="button" class="secondary wide spaceEntry" data-act="space">${icon('lock')}
-        ${isPrivate?`管理私密空间<bdi>${esc(privateSpaces.name)}</bdi>`:'进入私密空间'}${icon('next')}</button>`:''}
+      ${inExtension?`<button type="button" class="secondary wide" data-act="startSettings">${icon('grid')}简约页设置<span class="currentStyle" id="simpleLabel">${browserPrefs.simpleNewTab?'已开启':'已关闭'}</span>${icon('next')}</button>`:''}
+      ${spaceEntry()}
       <div class="sectionHeading">星空配色</div>
       <div class="palette">${['星海蓝','极光青','绮梦紫'].map((label,i)=>`<button type="button" data-act="palette" class="${db.prefs.theme===i?'chosen':''}" aria-pressed="${db.prefs.theme===i}" data-id="${i}"><i style="filter:hue-rotate(${[0,-35,47][i]}deg)"></i>${label}</button>`).join('')}</div>
       <button class="secondary wide" type="button" data-act="cardEffects">${icon('cube')}3D 卡片<span class="currentStyle">${cards3D?cardStyles[cardStyle]:'已关闭'}</span>${icon('next')}</button>
@@ -1668,18 +1848,24 @@ document.addEventListener('DOMContentLoaded', async () => {
       <p class="note">${writable?'修改自动保存在本机浏览器中。':'自动保存失败，请先导出备份。'}${inExtension?'卸载插件前请导出备份。':''} 按 ⌘ / Ctrl + K 搜索，按 ⌘ / Ctrl + Z 撤销。</p>
       <button class="secondary wide" type="button" data-act="import">${icon('download')}导入书签</button>
       <button class="secondary wide" type="button" data-act="export">${icon('upload')}导出书签</button>
+      ${updateEntry()}
       ${edits.length?`<button type="button" class="secondary wide" data-act="undo">${icon('clock')}撤销上次修改</button>`:''}
     `,'settings');
     $('#fx').onchange=e=>{db.prefs.animate=e.target.checked;persist();anim()};
     $('#trail').onchange=e=>{db.prefs.trail=e.target.checked;if(!db.prefs.trail)traces=[];persist()};
     $('#newTab').onchange=e=>{db.prefs.same=!e.target.checked;persist();render()};
-    if(inExtension)for(const key of Object.keys(browserPrefs)){
+    if(inExtension)bindBrowserPrefs();
+  }
+  function bindBrowserPrefs(){
+    showUpdateState(updateState);
+    for(const key of Object.keys(browserPrefs)){
       const input=$('#'+key);
       if(!input)continue;
       input.onchange=async ({target})=>{
         target.disabled=true;
         try{
           await chrome.storage.local.set({[key]:target.checked});
+          if(simpleMode&&key==='simpleNewTab'&&!target.checked)location.replace('bookmark.html');
           if(target.isConnected)$('#err').textContent='';
         }catch{
           target.checked=browserPrefs[key];
@@ -1698,11 +1884,31 @@ document.addEventListener('DOMContentLoaded', async () => {
       navigator.clipboard.writeText(text).then(()=>toast(ok)).catch(fallback);
     }else fallback();
   }
-  function saveVisit(el){
+  async function saveVisit(el){
     const b=book(el.dataset.book);if(!b)return;
     if(b.user&&b.auto)copy(b.user,'已复制账号，可在登录页粘贴',false);
-    b.seen=Date.now();b.hits=(b.hits||0)+1;persist();
-    setTimeout(()=>{if(scope==='recent'||db.prefs.sort==='popular')render();else nav()},64);
+    const count=row=>{row.seen=Date.now();row.hits=(Number(row.hits)||0)+1};
+    if(!inExtension||saving||!writable){
+      count(b);
+      await persist();
+      if(simpleMode||scope==='recent'||db.prefs.sort==='popular')render();
+      else nav();
+      return;
+    }
+    try{
+      await privateSpaces.withCurrentLibrary(async (latest,capture,save)=>{
+        const row=latest.items.find(item=>item.id===b.id&&item.url===b.url);
+        if(!row)return;
+        count(row);
+        const base=latest.visits?.rev===latest.rev?latest.visits.base:latest.rev;
+        const rev=Math.max(row.seen,latest.rev+1);
+        const next={...latest,rev,visits:{base,rev}};
+        await save(next);
+        acceptChange(next);
+      });
+    }catch{
+      if(!switching)toast('暂时无法记录本次访问。');
+    }
   }
   function prunePicked(){
     for(const id of [...picked])if(!book(id))picked.delete(id);
@@ -1818,6 +2024,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       case 'clear':q.value='';render();q.focus({preventScroll:true});jumpToResults();break;
       case 'motion':db.prefs.animate=!activeMotion();persist();anim();if(activeMotion())shower(7);toast(activeMotion()?'星空动效已开启':'星空动效已暂停');break;
       case 'settings':settings();break;
+      case 'startSettings':startSettings();break;
+      case 'updates':updatesDialog();break;
+      case 'hideTile':if(b)mutate(()=>startPage.hide(db.items,b),'已从常用中隐藏，书签仍保留');break;
+      case 'restoreTiles':
+        modal.close();
+        mutate(()=>{for(const row of db.items)delete row.hideOnStart},'已恢复隐藏的方块');
+        break;
       case 'space':spaceDialog();break;
       case 'createSpace':editSpacePassword();break;
       case 'changePassword':editSpacePassword(true);break;
@@ -1872,7 +2085,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
   document.addEventListener('click',e=>{
-    const anchor=e.target.closest('[data-act]'),link=e.target.closest('.card a');
+    const anchor=e.target.closest('[data-act]'),link=e.target.closest('[data-book] a');
     if(!anchor&&e.target.closest('#searchbar'))q.focus();
     if(anchor){
       e.preventDefault();
@@ -1884,16 +2097,21 @@ document.addEventListener('DOMContentLoaded', async () => {
       if(card){e.preventDefault();togglePick(card.dataset.book);return}
     }
     if(!e.target.closest('#pop'))closeMenu();
-    if(link&&!e.defaultPrevented)saveVisit(link.closest('.card'));
+    if(link&&!e.defaultPrevented){
+      const same=link.target==='_self'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey;
+      if(same)e.preventDefault();
+      const saved=saveVisit(link.closest('[data-book]'));
+      if(same&&saved)saved.then(()=>{if(!switching)location.assign(link.href)});
+    }
   });
   document.addEventListener('auxclick',e=>{
-    const el=e.target.closest('.card a');
-    if(e.button===1&&el)saveVisit(el.closest('.card'));
+    const el=e.target.closest('[data-book] a');
+    if(e.button===1&&el)saveVisit(el.closest('[data-book]'));
   });
   document.addEventListener('contextmenu',e=>{
-    const el=e.target.closest('.card'),f=e.target.closest('[data-target]');
+    const el=e.target.closest('[data-book]'),f=e.target.closest('[data-target]');
     const point={x:e.clientX,y:e.clientY};
-    if(el){e.preventDefault();if(selecting)togglePick(el.dataset.book);else bookMenu(el.querySelector('.more'),el.dataset.book,point)}
+    if(el){e.preventDefault();if(selecting)togglePick(el.dataset.book);else bookMenu(el.querySelector('.more,.tileMenu'),el.dataset.book,point)}
     if(f?.dataset.target){e.preventDefault();folderMenu(f.querySelector('.options'),f.dataset.target,point)}
   });
   document.addEventListener('keydown',e=>{
@@ -1910,7 +2128,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const key=e.key.toLowerCase(), mod=e.ctrlKey||e.metaKey;
     if(e.key==='Escape'&&selecting){e.preventDefault();setSelecting(false);return}
     if(e.key==='Escape'&&navExpanded){showNavigation(false);return}
-    if((key==='k'&&mod)||(key==='/'&&e.target!==q)){
+    if(!simpleMode&&((key==='k'&&mod)||(key==='/'&&e.target!==q))){
       e.preventDefault();showNavigation(false);closeMenu();q.focus({preventScroll:true});q.select();return;
     }
     if(mod&&key==='z'&&!e.shiftKey&&e.target!==q){e.preventDefault();undo();return}

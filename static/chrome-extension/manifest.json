@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
   "name": "星屿书签",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "minimum_chrome_version": "116",
-  "description": "从工具栏或新标签页打开星屿，管理本机书签，支持自动收集、合并去重和导出备份。",
-  "permissions": ["bookmarks", "storage", "activeTab"],
+  "description": "新标签页展示常用网站，工具栏打开完整书签库。支持加密私密空间、自动收集、合并去重和备份。",
+  "permissions": ["bookmarks", "storage", "activeTab", "favicon", "alarms", "downloads"],
+  "host_permissions": ["https://api.github.com/*"],
   "chrome_url_overrides": {
     "newtab": "bookmark.html?newtab"
   },
@@ -12,7 +13,7 @@
     "service_worker": "background.js"
   },
   "content_security_policy": {
-    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.github.com; object-src 'none'; base-uri 'none'; form-action 'none'"
   },
   "action": {
     "default_title": "打开星屿书签",

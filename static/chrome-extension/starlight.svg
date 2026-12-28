@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000">
+  <defs>
+    <linearGradient id="sky" x1="0" x2="0" y2="1">
+      <stop stop-color="#a6c3fc"/><stop offset=".35" stop-color="#cfdbff"/><stop offset=".65" stop-color="#e9e6ff"/><stop offset=".86" stop-color="#ffe6e4"/><stop offset="1" stop-color="#fff6ed"/>
+    </linearGradient>
+    <radialGradient id="mist"><stop stop-color="white" stop-opacity=".63"/><stop offset="1" stop-color="white" stop-opacity="0"/></radialGradient>
+    <radialGradient id="pearl" cx=".23" cy=".15" r=".86">
+      <stop stop-color="#fffef6"/><stop offset=".34" stop-color="#ffe7e9"/><stop offset=".8" stop-color="#dccbf7"/><stop offset="1" stop-color="#afbbf2"/>
+    </radialGradient>
+    <linearGradient id="peaks" x2="0" y2="1">
+      <stop stop-color="#9caff0"/><stop offset="1" stop-color="#e0e6ff"/>
+    </linearGradient>
+    <linearGradient id="tail" x1="1" x2="0"><stop stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="white"/></linearGradient>
+    <pattern id="stars" width="271" height="189" patternUnits="userSpaceOnUse">
+      <path stroke="#fff" stroke-width="3" stroke-linecap="round" d="M40 129h0M210 45h0M146 182h0M83 50h0"/>
+      <path stroke="#fff" stroke-width="1.6" stroke-linecap="round" d="M201 126h0M114 120h0M239 41h0M127 72h0M14 62h0M24 183h0M93 19h0M248 155h0M183 67h0M36 77h0M60 163h0"/>
+    </pattern>
+    <path id="star" fill="white" d="M0-11Q1-1 9 0Q1 1 0 11Q-1 1-9 0Q-1-1 0-11"/>
+    <g id="meteor"><path stroke="url(#tail)" stroke-width="1.8" d="M0 0 185-86"/><use href="#star" transform="scale(.56)"/></g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h1600v1000H0z"/>
+  <ellipse fill="url(#mist)" cx="725" cy="493" rx="646" ry="524"/>
+  <ellipse fill="url(#mist)" cx="1248" cy="220" rx="365" ry="320"/>
+  <path fill="url(#stars)" opacity=".7" d="M0 0h1600v768H0z"/>
+  <use href="#meteor" x="321" y="247"/><use href="#meteor" x="987" y="160"/><use href="#meteor" x="1256" y="570"/>
+  <use href="#star" x="194" y="400"/><use href="#star" x="758" y="143"/><use href="#star" x="244" y="123"/>
+  <use href="#star" x="1408" y="371"/><use href="#star" x="1096" y="326"/><use href="#star" x="448" y="519"/>
+  <use href="#star" x="520" y="367"/><use href="#star" x="970" y="666"/>
+  <g transform="translate(1255 215) rotate(-25)">
+    <ellipse rx="146" ry="31" stroke="white" stroke-width="2" fill="none" opacity=".7"/>
+    <circle r="79" fill="url(#pearl)" stroke="white" stroke-opacity=".77"/>
+    <path d="M-146 0a146 31 0 0 0 292 0" stroke="white" stroke-width="3" fill="none" opacity=".93"/>
+    <path d="M-158 0a158 37 0 0 0 316 0" stroke="white" fill="none" opacity=".67"/>
+    <circle cx="-109" cy="-65" r="13" fill="url(#pearl)"/>
+  </g>
+  <path fill="url(#peaks)" opacity=".3" d="M0 661L138 744 205 721 342 799 399 784 515 842 587 817 710 877 850 837 904 866 1053 787 1103 805 1301 712 1370 746 1490 688 1600 726V1000H0Z"/>
+  <path fill="url(#peaks)" opacity=".55" d="M0 729L106 784 163 766 335 855 436 812 644 916 736 894 828 918 936 879 989 889 1192 813 1260 827 1470 711 1600 759V1000H0Z"/>
+  <path fill="url(#peaks)" opacity=".72" d="M0 792L137 818 234 875 296 863 422 910 545 887 683 931 947 972 1125 888 1190 893 1383 802 1437 831 1600 765V1000H0Z"/>
+  <path fill="#92a7e5" opacity=".52" d="M0 849L100 868 170 910 234 904 462 963 686 987 924 993 1216 951 1380 893 1450 891 1600 824V1000H0Z"/>
+</svg>
