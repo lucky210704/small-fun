@@ -1,6 +1,7 @@
 'use strict';
 document.addEventListener('DOMContentLoaded', async () => {
   const inExtension=location.protocol==='chrome-extension:';
+  const libraryTitle='星屿 · 我的书签';
   // Chrome's new-tab override is fixed in the manifest. Resolve its preference
   // before starting the library. The toolbar opens bookmark.html without a query.
   let newTabFailed=false,simpleMode=false;
@@ -17,6 +18,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
       }
     }catch{newTabFailed=true}
+  }else{
+    document.title=libraryTitle;
+    const favicon=document.querySelector('link[rel="icon"]');
+    if(favicon)favicon.href='icons/icon48.png';
   }
   const shell=document.documentElement.cloneNode(true);
   const $ = s => document.querySelector(s);
@@ -26,7 +31,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   const launchpad=$('#launchpad');
   if(simpleMode){
     html.dataset.start='glass';
-    document.title='星屿 · 常用网站';
     $('#hero').setAttribute('aria-label','时间和日期');
     $('#openLibrary').hidden=launchpad.hidden=false;
   }
@@ -1295,6 +1299,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       style.textContent=css.replace('sky.webp',art);
       page.querySelector('link[rel="stylesheet"]').replaceWith(style);
       page.querySelector('link[href="start-page.css"]').remove();
+      page.querySelector('title').textContent=libraryTitle;
       page.querySelector('link[rel="icon"]').remove();
       page.querySelector('script[src="chrome-bookmarks.js"]').remove();
       page.querySelector('script[src="private-spaces.js"]').remove();

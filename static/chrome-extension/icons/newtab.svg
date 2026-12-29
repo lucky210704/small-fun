@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="#35383b">
+  <style>@media (prefers-color-scheme: dark) { svg { fill: #e3e3e3 } }</style>
+  <circle cx="8" cy="8" r="2.55"/>
+  <path id="blade" d="M2.5 3.67A7 7 0 0 1 13.83 4.12H8a3.88 3.88 0 0 0-3.68 2.67Z"/>
+  <use href="#blade" transform="rotate(120 8 8)"/>
+  <use href="#blade" transform="rotate(240 8 8)"/>
+</svg>
