@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 620" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#080d23"/><stop offset=".58" stop-color="#222053"/><stop offset=".83" stop-color="#513680"/><stop offset="1" stop-color="#de6da2"/>
+    </linearGradient>
+    <linearGradient id="tower" x2=".24" y2="1">
+      <stop stop-color="#292d68"/><stop offset=".64" stop-color="#171839"/><stop offset="1" stop-color="#0a102d"/>
+    </linearGradient>
+    <linearGradient id="line">
+      <stop stop-color="#45ddff"/><stop offset=".38" stop-color="#937dff"/><stop offset=".63" stop-color="#ff90db"/><stop offset="1" stop-color="#48d0ff"/>
+    </linearGradient>
+    <linearGradient id="water" x2="0" y2="1">
+      <stop stop-color="#312966"/><stop offset=".42" stop-color="#0b1633"/><stop offset="1" stop-color="#070b1c"/>
+    </linearGradient>
+    <radialGradient id="rose">
+      <stop stop-color="#ff93cf" stop-opacity=".88"/><stop offset="1" stop-color="#ea48b2" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="aqua">
+      <stop stop-color="#54cfff" stop-opacity=".79"/><stop offset="1" stop-color="#459fff" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="stars" width="317" height="167" patternUnits="userSpaceOnUse" fill="#cbdfff">
+      <circle cx="32" cy="34" r=".8"/><circle cx="67" cy="146" r="1"/><circle cx="160" cy="16" r=".6"/>
+      <circle cx="203" cy="84" r=".8"/><circle cx="227" cy="82" r=".5"/><circle cx="98" cy="89" r=".55"/>
+      <circle cx="139" cy="72" r=".85"/><circle cx="252" cy="43" r=".75"/><circle cx="182" cy="129" r=".55"/>
+    </pattern>
+    <pattern id="windows" width="24" height="36" patternUnits="userSpaceOnUse">
+      <path d="M1 1H5M14 1H22M7 9H11M14 9H18M1 16H4M8 16H16M6 30H10M16 30H20" stroke="#7c90ff" stroke-width="2"/>
+      <path d="M1 9H4M7 23H11M14 23H19" stroke="#82f5ff" stroke-width="2"/>
+      <path d="M7 1H10M18 16H22M1 30H4" stroke="#ffb0dc" stroke-width="2"/>
+    </pattern>
+    <pattern id="strips" width="18" height="12" patternUnits="userSpaceOnUse">
+      <path d="M0 3H18M0 9H18" stroke="#6590ff" opacity=".6"/>
+    </pattern>
+    <pattern id="waves" width="180" height="24" patternUnits="userSpaceOnUse">
+      <path d="M0 2H80M75 7H160M19 12H94M108 17H180M0 17H28M60 21H131" stroke="#fff" stroke-width="3"/>
+    </pattern>
+    <mask id="reflection"><path fill="url(#waves)" d="M0 307H1600V491H0Z"/></mask>
+    <g id="highrise">
+      <path fill="url(#tower)" d="M0 0V-121L47-133V0Z"/>
+      <path fill="#0b1234" d="M47 0V-133L64-126V0Z"/>
+      <path fill="url(#windows)" opacity=".66" d="M5-4V-112L41-121V-4Z"/>
+      <path d="M0-71V-121L47-133V-14" stroke="currentColor" stroke-width="2" fill="none"/>
+      <path stroke="currentColor" opacity=".66" d="M55-119V-28M60-117V-62"/>
+    </g>
+    <g id="blocks">
+      <path d="M0 0V-44H26V-76H45V-50H66V-85H107V-17H114V-52H134V-91H162V-34H185V-66H211V-21H228V-86H258V-49H280V0Z" fill="#18173e"/>
+      <path d="M4-11V-39H17V-11ZM30-12V-70H39V-12ZM69-10V-79H98V-10ZM142-12V-83H156V-12ZM190-8V-62H202V-8ZM233-5V-73H251V-5Z" fill="url(#windows)" opacity=".6"/>
+      <path d="M66-83H107M136-89H163M228-84H258" stroke="#fa75ce" stroke-width="2"/>
+      <path d="M26-73H45M116-50H131M186-63H211" stroke="#7bdfff" stroke-width="2"/>
+    </g>
+    <g id="harbor">
+      <use href="#blocks" transform="translate(0 304) scale(1.5 1.5)"/>
+      <use href="#blocks" transform="translate(387 304) scale(.88 .82)"/>
+      <use href="#blocks" transform="translate(620 304) scale(1.4 .42)"/>
+      <use href="#blocks" transform="translate(995 304) scale(1.15 .78)"/>
+      <use href="#blocks" transform="translate(1300 304) scale(1.2 1.4)"/>
+      <use href="#highrise" color="#5cd8ff" transform="translate(15 304) scale(1.15 1.42)"/>
+      <use href="#highrise" color="#fb83dc" transform="translate(96 304) scale(.83 1.12)"/>
+      <use href="#highrise" color="#89a2ff" transform="translate(179 304) scale(.65 1.02)"/>
+      <use href="#highrise" color="#69f6ff" transform="translate(282 304) scale(-.95 1.34)"/>
+      <use href="#highrise" color="#bd79ff" transform="translate(399 304) scale(.62 .95)"/>
+      <path d="M305 304V170L319 112H351L366 170V304Z" fill="url(#tower)"/>
+      <path d="M314 288V170L325 122H345L356 170V288Z" fill="url(#strips)"/>
+      <path d="M335 112V66M323 112V96M347 112V87" stroke="#bb86ff" stroke-width="2"/>
+      <path d="M305 243V170L319 112H351L366 170V282M312 155H360M308 161H363" fill="none" stroke="#ff73c8" stroke-width="2.6"/>
+      <circle cx="335" cy="67" r="2.6" fill="#fff2ec"/>
+      <ellipse cx="336" cy="143" rx="78" ry="75" fill="url(#rose)" opacity=".52"/>
+      <use href="#highrise" color="#ff81cf" transform="translate(1219 304) scale(-.65 .89)"/>
+      <use href="#highrise" color="#67dfff" transform="translate(1258 304) scale(.94 1.15)"/>
+      <use href="#highrise" color="#b993ff" transform="translate(1485 304) scale(-.93 1.08)"/>
+      <use href="#highrise" color="#fa73cd" transform="translate(1520 304) scale(1.12 1.41)"/>
+      <path fill="url(#tower)" d="M1331 304 1346 142 1374 109 1404 142 1419 304Z"/>
+      <path fill="url(#windows)" d="M1341 304 1356 149 1373 129V304Z" opacity=".67"/>
+      <path stroke="#5af4ff" stroke-width="2" fill="none" d="M1333 279 1346 142 1374 109 1404 142 1416 278M1374 109V78M1374 110V258M1340 208 1374 172 1410 208"/>
+      <path stroke="#7784ff" stroke-width="4" d="M1386 144 1397 261M1394 157 1406 263"/>
+      <ellipse cx="1374" cy="142" rx="83" ry="77" fill="url(#aqua)" opacity=".55"/>
+      <use href="#blocks" transform="translate(0 304) scale(1.42 .81)"/>
+      <use href="#blocks" transform="translate(1245 304) scale(1.28 .75)"/>
+      <g fill="none">
+        <path stroke="#0b102e" stroke-width="8" d="M0 282Q325 267 596 293H991Q1333 271 1600 284"/>
+        <path stroke="url(#line)" stroke-width="2.5" d="M0 279Q325 264 596 290H991Q1333 268 1600 281"/>
+        <path stroke="url(#line)" stroke-width="1.5" d="M0 284Q325 269 596 295H991Q1333 273 1600 286"/>
+        <path stroke="url(#line)" stroke-width="4" d="M0 303H1600"/>
+        <path stroke="#ffdec9" stroke-width="2" stroke-dasharray="3 12 3 6" d="M0 298H1600"/>
+      </g>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H1600V306H0Z"/>
+  <ellipse fill="url(#aqua)" cx="253" cy="262" rx="395" ry="166" opacity=".65"/>
+  <ellipse fill="url(#rose)" cx="1294" cy="259" rx="387" ry="124"/>
+  <path fill="url(#stars)" d="M0 0H1600V265H0Z"/>
+  <ellipse fill="url(#rose)" cx="1138" cy="150" rx="164" ry="142" opacity=".67"/>
+  <circle cx="1138" cy="150" r="49" fill="#ffe1f0"/>
+  <path fill="#584184" opacity=".52" d="M1066 165 1183 159 1259 164 1146 168ZM994 187 1110 176 1204 180 1160 183 1245 184Z"/>
+  <path fill="url(#water)" d="M0 305H1600V620H0Z"/>
+  <use href="#harbor"/>
+  <g mask="url(#reflection)" opacity=".8">
+    <use href="#harbor" transform="translate(0 564) scale(1 -.84)"/>
+    <path stroke="#ff62b2" stroke-width="12" d="M334 305V425M1250 305V393M126 305V382"/>
+    <path stroke="#64eaff" stroke-width="9" d="M265 305V400M1373 305V447M1298 305V367M14 305V420"/>
+    <ellipse fill="url(#rose)" cx="328" cy="326" rx="98" ry="120"/>
+    <ellipse fill="url(#aqua)" cx="1380" cy="321" rx="111" ry="110"/>
+  </g>
+  <path stroke="url(#line)" opacity=".8" d="M40 323H135M300 385H372M411 332H485M1034 319H1192M1364 347H1481M1255 369H1282M1456 387H1578"/>
+</svg>

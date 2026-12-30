@@ -32,7 +32,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if(simpleMode){
     html.dataset.start='glass';
     $('#hero').setAttribute('aria-label','时间和日期');
-    $('#openLibrary').hidden=launchpad.hidden=false;
+    $('#openLibrary').hidden=false;
   }
   const icons = {
     library:'<path d="M4 4v16M8 4v16M12 7v13M16 4l4 16" stroke-width="2.2"/>',
@@ -81,19 +81,31 @@ document.addEventListener('DOMContentLoaded', async () => {
   let selecting=false, picked=new Set(), shownByFolder=new Map();
   let dragging=null,dropTarget=null,after=false;
   const pages={all:'全部书签',stars:'星标收藏',recent:'最近访问'};
-  const cardStyles={orbit:'星环',glass:'玻璃',prism:'棱镜',holo:'全息网格'};
-  const cardDefaults={cards3D:true,cardStyle:'orbit',cardDepth:60,cardGlow:65};
-  function cardSettings(){
-    const prefs=db.prefs;
+  const backgrounds={stars:'经典星空',gradient:'柔和渐变',solid:'纯色',ridge:'晨雾山岚',coast:'晴海白帆',city:'霓虹夜港'};
+  const landscapes={ridge:'晨雾飘动',coast:'波光闪烁',city:'夜港灯光'};
+  const cursorStyles={sparkle:'星尘',ribbon:'流光',ripple:'涟漪',petals:'落樱',fireflies:'萤火',links:'星链',bubbles:'气泡',off:'关闭'};
+  const cardStyles={orbit:'星环',glass:'玻璃',prism:'棱镜',holo:'全息网格',porcelain:'白瓷',paper:'折纸',gilt:'黑金',neon:'霓虹'};
+  const cardDefaults={cards3D:true,cardMotion:true,cardStyle:'orbit',cardDepth:60,cardGlow:65};
+  const sharedLabel=inExtension?'<small>所有空间共用</small>':'';
+  // Only these visual options may cross space boundaries. Older libraries used
+  // one animation setting for the sky, the card tilt and the cursor.
+  function readAppearance(prefs){
+    const choose=(options,key,fallback)=>typeof key==='string'&&Object.hasOwn(options,key)?key:fallback;
     const percent=key=>Number.isFinite(prefs[key])?Math.min(100,Math.max(0,Math.round(prefs[key]))):cardDefaults[key];
     return {
+      background:choose(backgrounds,prefs.background,'stars'),
+      theme:[0,1,2].includes(prefs.theme)?prefs.theme:0,
+      skyMotion:typeof prefs.skyMotion==='boolean'?prefs.skyMotion:prefs.animate!==false,
+      cursorEffect:choose(cursorStyles,prefs.cursorEffect,prefs.trail===false||prefs.animate===false?'off':'sparkle'),
       cards3D:typeof prefs.cards3D==='boolean'?prefs.cards3D:cardDefaults.cards3D,
-      cardStyle:typeof prefs.cardStyle==='string'&&Object.hasOwn(cardStyles,prefs.cardStyle)?prefs.cardStyle:cardDefaults.cardStyle,
+      cardMotion:typeof prefs.cardMotion==='boolean'?prefs.cardMotion:prefs.animate!==false,
+      cardStyle:choose(cardStyles,prefs.cardStyle,cardDefaults.cardStyle),
       cardDepth:percent('cardDepth'),cardGlow:percent('cardGlow')
     };
   }
-  function applyCardSettings(root=groups,prefs=cardSettings()){
-    const {cards3D,cardStyle,cardDepth,cardGlow}=prefs;
+  let appearance=readAppearance(db.prefs),refreshAppearance=null;
+  function applyCardSettings(root=groups,prefs=appearance){
+    const {cards3D,cardMotion,cardStyle,cardDepth,cardGlow}=prefs;
     const grid=db.prefs.view==='grid';
     if(root===groups){
       const button=$('#cardEffects');
@@ -101,7 +113,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       button.classList.toggle('enabled',cards3D);
       button.title='3D 卡片设置 · '+(cards3D?cardStyles[cardStyle]:'已关闭');
     }
-    if(!cards3D||(root===groups&&(!grid||selecting||dragging))){
+    const enabled=cards3D&&(root!==groups||grid&&!selecting&&!dragging);
+    root.toggleAttribute('data-card-motion',enabled&&cardMotion);
+    if(!enabled){
       delete root.dataset.cardFx;
       root.style.removeProperty('--depth');
       root.style.removeProperty('--glow');
@@ -110,6 +124,46 @@ document.addEventListener('DOMContentLoaded', async () => {
     root.dataset.cardFx=cardStyle;
     root.style.setProperty('--depth',cardDepth/100);
     root.style.setProperty('--glow',cardGlow/100);
+  }
+  function applyAppearance(){
+    html.dataset.theme=appearance.theme;
+    html.classList.toggle('daylight',['ridge','coast'].includes(appearance.background));
+    $('meta[name="theme-color"]').content=appearance.background==='ridge'?'#f8f5ee':
+      appearance.background==='coast'?'#edf6fb':'#090d22';
+    applyCardSettings();
+    anim();
+  }
+  function receiveAppearance(value){
+    const next=readAppearance(value??emptyLibrary.prefs);
+    if(Object.keys(next).every(key=>next[key]===appearance[key]))return;
+    appearance=next;
+    // Leave search, selection, open editors and the space's undo stack intact.
+    if(!simpleMode){resetCardTilt();applyAppearance()}
+    refreshAppearance?.();
+  }
+  async function saveAppearance(changes){
+    if(!inExtension){
+      Object.assign(db.prefs,changes);
+      receiveAppearance(db.prefs);
+      await persist();
+      return writable;
+    }
+    const error=$('#err'),message='无法保存共享外观，请稍后重试。';
+    try{
+      // Merge only the changed controls so two tabs can edit different options.
+      await navigator.locks.request('astra-appearance',async ()=>{
+        const {libraryAppearance}=await chrome.storage.local.get('libraryAppearance');
+        const next=readAppearance({...(libraryAppearance??appearance),...changes});
+        if(libraryAppearance==null||Object.keys(changes).length)await chrome.storage.local.set({libraryAppearance:next});
+        receiveAppearance(next);
+      });
+      if(error?.textContent===message)error.textContent='';
+      return true;
+    }catch{
+      refreshAppearance?.();
+      if(modal.open&&error?.isConnected)problem(message);else toast(message);
+      return false;
+    }
   }
   const book=id=>db.items.find(b=>b.id===id), folder=id=>db.folders.find(f=>f.id===id);
   const children=id=>db.folders.filter(f=>f.p===id);
@@ -246,6 +300,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   function reloadSpace(){
     if(switching)return;
     switching=true;
+    resetLight();
     body.inert=true;
     body.hidden=true;
     modal.close();
@@ -258,15 +313,17 @@ document.addEventListener('DOMContentLoaded', async () => {
       isPrivate=!!unlocked;
       $('#lockSpace').hidden=!isPrivate;
       const keys=Object.keys(browserPrefs);
-      const {library,updateState:updates,...settings}=await chrome.storage.local.get([...keys,'updateState',...(isPrivate?[]:['library'])]);
+      const {library,libraryAppearance,updateState:updates,...settings}=await chrome.storage.local.get([...keys,'libraryAppearance','updateState',...(isPrivate?[]:['library'])]);
       showUpdateState(updates);
       if(isPrivate)db=unlocked;
       else if(library!==undefined)db=validate(library);
+      appearance=readAppearance(libraryAppearance??(isPrivate?emptyLibrary.prefs:db.prefs));
       delete db.visits;
       savedCount=db.items.length;
       for(const key of keys)browserPrefs[key]=settings[key]!==false;
       chrome.storage.local.onChanged.addListener(changes=>{
         if(changes.updateState)showUpdateState(changes.updateState.newValue);
+        if(changes.libraryAppearance)receiveAppearance(changes.libraryAppearance.newValue);
         for(const key of keys){
           if(!changes[key])continue;
           browserPrefs[key]=changes[key].newValue!==false;
@@ -290,6 +347,9 @@ document.addEventListener('DOMContentLoaded', async () => {
           if(!switching)body.inert=false;
         }catch{reloadSpace()}
       });
+      // Migrate the public library's old choices once. Without a public
+      // library, use defaults rather than copying any private preferences.
+      if(libraryAppearance==null)await saveAppearance({});
       if(isPrivate){writable=true;return}
       const session=await chrome.storage.session.get(['sourcePage','captureFailed']).catch(()=>({}));
       sourcePage=session.sourcePage;
@@ -366,8 +426,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Celestial layers share one clock and stop rendering beyond the panorama.
   const canvas=$('#space'), ctx=canvas.getContext('2d');
+  canvas.width=0;
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
-  const activeMotion=()=>simpleMode?db.prefs.startEffects!==false&&!reduced.matches:db.prefs.animate??!reduced.matches;
+  const motionLabel=()=>landscapes[appearance.background]||(appearance.background==='stars'?'星空动效':'');
+  const backgroundRunning=()=>!simpleMode&&!!motionLabel()&&appearance.skyMotion&&!reduced.matches;
+  let motionActive=false;
   let tiltCard=null,tiltFrame=0,tiltX=0,tiltY=0;
   const PI=Math.PI, TAU=PI*2, {sin,cos,abs,pow}=Math;
   const clamp=v=>Math.max(0,Math.min(v,1));
@@ -377,7 +440,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     const c=document.createElement('canvas');c.width=w;c.height=h;return c;
   }
   // Pre-render small glow maps instead of blurring the whole page.
-  const glows=simpleMode?[]:['#61cfff','#c48bff','#ffb696','#63ffdb','#ff829f'].map(color=>{
+  const light=$('#light'),ink=light.getContext('2d');
+  let daylightInk=false;
+  light.width=0;
+  const glowColors=['#61cfff','#c48bff','#ffb696','#63ffdb','#ff829f','#daff70','#8fffc4'];
+  const dayColors=['#2167cf','#7743bf','#d37b17','#007f76','#bd396b','#829a08','#00856b'];
+  const glows=simpleMode?[]:glowColors.concat(dayColors).map(color=>{
     const img=surface(96,96),p=img.getContext('2d'),g=p.createRadialGradient(48,48,0,48,48,48);
     for(const [s,hex] of [[0,'ff'],[.075,'d6'],[.21,'75'],[.44,'30'],[.73,'0e'],[1,'00']])g.addColorStop(s,color+hex);
     p.fillStyle=g;p.fillRect(0,0,96,96);return img;
@@ -385,12 +453,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   function glow(c,x,y,r,color,a,ry=r){
     if(a<=0||r<=0)return;
     c.globalAlpha=clamp(a);
-    c.drawImage(glows[color],x-r,y-ry,r*2,ry*2);
+    const index=c===ink&&daylightInk?color+glowColors.length:color;
+    c.drawImage(glows[index],x-r,y-ry,r*2,ry*2);
   }
   function star(c,x,y,size,a,color=0){
     if(a<=0||size<=0)return;
     glow(c,x,y,size*3.9,color,a*.74);
-    c.globalAlpha=clamp(a);c.fillStyle='#f5fcff';c.beginPath();
+    c.globalAlpha=clamp(a);c.fillStyle=c===ink&&daylightInk?dayColors[color]:'#f5fcff';c.beginPath();
     c.moveTo(x,y-size*1.35);c.lineTo(x+size*.18,y-size*.19);
     c.lineTo(x+size,y);c.lineTo(x+size*.18,y+size*.19);
     c.lineTo(x,y+size*1.35);c.lineTo(x-size*.18,y+size*.19);
@@ -401,7 +470,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     c.strokeStyle=color;c.globalAlpha=clamp(opacity);c.stroke();
   }
   function resizeSky(){
-    if(simpleMode)return;
     const d=Math.min(1.65,devicePixelRatio);
     cw=canvas.clientWidth;ch=canvas.clientHeight;
     canvas.width=Math.round(cw*d);canvas.height=Math.round(ch*d);ctx.setTransform(d,0,0,d,0,0);
@@ -412,7 +480,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     const x=(cw-width)*parseFloat(css.backgroundPositionX)/100;
     const clock=$('#clock').getBoundingClientRect(),box=canvas.getBoundingClientRect();
     skyMap={sx:width/1600,sy:height/620,x,clockX:cw/2,clockY:clock.top-box.top+clock.height/2,clockH:clock.height};
-    resizeLight();
   }
   // Two layers of folded vertical light. Each ray is sampled from a color strip.
   const aurora=surface(770,192),pen=aurora.getContext('2d');
@@ -563,6 +630,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if(shoot.length>26)shoot.shift();
   }
   function shower(count,x=cw*.63,y=ch*.24){
+    if(!raf||!cw||!ch)return;
     const mobile=cw<650;
     for(let i=0;i<count;i++){
       const length=(150+Math.random()*280)*(mobile?.55:1);
@@ -620,22 +688,107 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // Transient effects occupy a separate clear layer. There is no idle pointer loop.
-  const light=$('#light'),ink=light.getContext('2d');
-  let traces=[],flashes=[],lightFrame=0,previousMove=0,prevTap=0;
+  let pointerFx='off',traces=[],flashes=[],lightFrame=0,previousMove=0,prevTap=0;
+  const particles={
+    petals:{interval:48,life:1430,burst:8},
+    fireflies:{interval:35,life:1360,burst:10},
+    links:{interval:23,life:680,burst:7},
+    bubbles:{interval:57,life:1190,burst:6}
+  };
+  const petal=new Path2D('M0 1 C-1.1 .25 -.66 -1.38 -.08 -.96 L0 -.71 .17 -.99 C.85 -1 .8 .44 0 1Z');
   function resizeLight(){
     const d=Math.min(devicePixelRatio,1.5);
-    light.width=Math.ceil(innerWidth*d);light.height=Math.ceil(innerHeight*d);
+    light.width=Math.ceil(light.clientWidth*d);light.height=Math.ceil(light.clientHeight*d);
     ink.setTransform(d,0,0,d,0,0);
   }
   function resetLight(){
-    cancelAnimationFrame(lightFrame);lightFrame=0;traces=[];flashes=[];
-    ink.clearRect(0,0,innerWidth,innerHeight);
+    cancelAnimationFrame(lightFrame);lightFrame=0;previousMove=0;prevTap=0;traces=[];flashes=[];
+    light.width=0;
   }
-  function illuminate(){if(!lightFrame)lightFrame=requestAnimationFrame(drawLight)}
+  // The modal is above the page canvas. Reuse it inside the picker so the
+  // preview has the same colors, timing and particle budget as the library.
+  function moveLightTo(parent=body){
+    if(light.parentElement===parent)return;
+    resetLight();
+    if(parent===body)$('#top').before(light);
+    else parent.append(light);
+  }
+  function illuminate(){
+    if(lightFrame)return;
+    if(!light.width)resizeLight();
+    lightFrame=requestAnimationFrame(drawLight);
+  }
+  // A click scatters the same material as the trail. Limit the combined
+  // population, including bursts from multiple selected bookmarks.
+  function emitParticles(x,y,t,spread=0){
+    const count=spread?particles[pointerFx].burst:1;
+    const offset=Math.random()*TAU;
+    for(let i=0;i<count;i++){
+      const direction=offset+TAU*i/count;
+      const distance=spread?spread*(.55+.45*Math.random()):5+Math.random()*15;
+      traces.push({x,y,t,dx:distance*cos(direction),dy:distance*sin(direction),
+        phase:Math.random()*TAU,size:.55+.45*Math.random()});
+    }
+    if(traces.length>42)traces.splice(0,traces.length-42);
+    illuminate();
+  }
+  function drawParticle(v,i,age){
+    const {phase,size}=v,spread=1-(1-age)**4,fade=1-age*age;
+    let x=v.x+v.dx*spread,y=v.y+v.dy*spread;
+    switch(pointerFx){
+      case 'petals':{
+        x+=age*(22+23*sin(phase+age*5));
+        y+=(35+size*55)*age**1.4;
+        ink.save();ink.translate(x,y);ink.rotate(phase+age*4);
+        ink.scale((.29+.71*abs(cos(phase+age*6)))*size*8,size*8);
+        ink.globalAlpha=fade*.9;
+        ink.fillStyle=daylightInk?(phase<PI?'#e44f85':'#f58da5'):(phase<PI?'#ffa6ce':'#ffd7e5');
+        ink.fill(petal);
+        ink.beginPath();ink.moveTo(0,.92);ink.quadraticCurveTo(.2,.52,0,-.35);
+        ink.strokeStyle='#fff9';ink.lineWidth=.09;ink.stroke();ink.restore();
+        break;
+      }
+      case 'fireflies':{
+        x+=age*24*sin(phase+age*6);
+        y-=age*(43*size+11*cos(phase+age*9));
+        const pulse=.67+.33*cos(phase+age*11),color=phase<4?5:6;
+        glow(ink,x,y,(12+pulse*13)*size,color,fade*pulse);
+        ink.fillStyle=daylightInk?dayColors[color]:'#faffb0';ink.globalAlpha=fade*(.5+.5*pulse);
+        ink.beginPath();ink.arc(x,y,2*size,0,TAU);ink.fill();
+        break;
+      }
+      case 'links':{
+        // Only look back two points. Never bridge a pause or a large jump.
+        v.px=x;v.py=y;
+        for(let j=Math.max(0,i-2);j<i;j++){
+          const prev=traces[j],distance=Math.hypot(prev.px-x,prev.py-y);
+          if(v.t-prev.t>125||distance>110)continue;
+          ink.globalAlpha=fade*(1-distance/110);
+          ink.strokeStyle=daylightInk?'#3959bb':'#98e5ff';ink.lineWidth=i-j===1?1.25:.7;
+          ink.beginPath();ink.moveTo(prev.px,prev.py);ink.lineTo(x,y);ink.stroke();
+        }
+        glow(ink,x,y,14*size,phase<PI?1:0,fade);
+        ink.fillStyle=daylightInk?'#4148ae':'#effaff';ink.globalAlpha=fade;
+        ink.beginPath();ink.arc(x,y,2.3*size,0,TAU);ink.fill();
+        break;
+      }
+      case 'bubbles':{
+        x+=age*13*sin(phase+age*5);
+        y-=age*age*(50+42*size);
+        const radius=(5+size*7)*(.43+.57*spread);
+        arc(ink,x,y,radius,0,TAU,daylightInk?'#197abd':'#81ebff',fade*.83,1.1);
+        ink.fillStyle=daylightInk?'#c2e9ff59':'#65e3ff22';ink.fill();
+        arc(ink,x,y,radius*.92,.3,1.88,daylightInk?'#6951b9':'#e1afff',fade*.85,1.4);
+        arc(ink,x,y,radius*.72,3.56,4.59,'white',fade,1.6);
+        break;
+      }
+    }
+  }
   function flash(x,y,kind='tap'){
-    if(!activeMotion()||document.hidden)return;
+    if(pointerFx==='off'||document.hidden)return;
     const magic=kind==='sky',large=kind==='gone'||kind==='star';
-    const count=magic?62:large?30:12;
+    if(particles[pointerFx])return emitParticles(x,y,performance.now(),large?68:44);
+    const count=pointerFx!=='sparkle'?0:magic?62:large?30:12;
     const sparks=Array.from({length:count},(_,i)=>({
       angle:TAU*i/count,distance:(.3+Math.random()*.81)*(magic?162:large?77:32),size:1.4+Math.random()*2.8,
       color:kind==='star'?2:kind==='gone'?i%2?4:1:i%3===2?3:i%2
@@ -668,14 +821,34 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
   function drawLight(t){
     lightFrame=0;ink.clearRect(0,0,innerWidth,innerHeight);
-    ink.globalCompositeOperation='lighter';
-    traces=traces.filter(v=>t-v.t<390);
+    const particle=particles[pointerFx];
+    ink.globalCompositeOperation=daylightInk||particle?'source-over':'lighter';
+    const life=particle?.life??(pointerFx==='ripple'?600:pointerFx==='ribbon'?260:390);
+    traces=traces.filter(v=>t-v.t<life);
     flashes=flashes.filter(v=>t-v.start<v.duration);
     for(let i=0;i<traces.length;i++){
-      const v=traces[i],prev=traces[i-1],age=clamp((t-v.t)/390),a=(1-age)**1.58;
+      const v=traces[i],prev=traces[i-1],age=clamp((t-v.t)/life),a=(1-age)**1.58;
+      if(particle){drawParticle(v,i,age);continue}
+      if(pointerFx==='ripple'){
+        const radius=3+22*(1-(1-age)**2);
+        arc(ink,v.x,v.y,radius,0,TAU,daylightInk?dayColors[0]:'#8cecff',.58*a,1.1);
+        arc(ink,v.x,v.y,radius*.65,0,TAU,daylightInk?dayColors[1]:'#d0baff',.34*a,.8);
+        continue;
+      }
+      const connected=prev&&v.t-prev.t<65&&Math.hypot(prev.x-v.x,prev.y-v.y)<127;
+      if(pointerFx==='ribbon'){
+        if(connected){
+          ink.lineCap='round';ink.beginPath();ink.moveTo(prev.x,prev.y);ink.lineTo(v.x,v.y);
+          ink.strokeStyle='#9077ff';ink.lineWidth=12*a;ink.globalAlpha=.14*a;ink.stroke();
+          ink.strokeStyle=daylightInk?dayColors[0]:'#81dcff';ink.lineWidth=4*a;ink.globalAlpha=.43*a;ink.stroke();
+          ink.strokeStyle=daylightInk?dayColors[1]:'#f5ffff';ink.lineWidth=1.5*a;ink.globalAlpha=.87*a;ink.stroke();
+        }
+        if(i===traces.length-1)glow(ink,v.x,v.y,18,0,.85*a);
+        continue;
+      }
       const sy=v.y+age*age*10;
-      if(prev&&Math.hypot(prev.x-v.x,prev.y-v.y)<127){
-        ink.lineCap='round';ink.strokeStyle='#8bdcfe';ink.globalAlpha=.53*a;
+      if(connected){
+        ink.lineCap='round';ink.strokeStyle=daylightInk?dayColors[0]:'#8bdcfe';ink.globalAlpha=.53*a;
         ink.lineWidth=.45+1.55*a;
         ink.beginPath();ink.moveTo(prev.x,prev.y+age*age*10);ink.lineTo(v.x,sy);ink.stroke();
       }
@@ -687,8 +860,24 @@ document.addEventListener('DOMContentLoaded', async () => {
     for(const e of flashes){
       const p=clamp((t-e.start)/e.duration),out=1-(1-p)**3;
       ink.save();ink.translate(e.x,e.y);
+      const color=daylightInk?dayColors[e.kind==='gone'?4:e.kind==='star'?2:0]:
+        e.kind==='gone'?'#ff94ce':e.kind==='star'?'#ffda8c':'#98eaff';
+      if(!e.sparks.length){
+        const r=(e.kind==='tap'?36:58)*out;
+        if(pointerFx==='ripple'){
+          for(const scale of [1,.74,.48])arc(ink,0,0,r*scale,0,TAU,color,(1-p)**2,1.5);
+        }else{
+          for(let i=0;i<3;i++){
+            const start=TAU*(p*.65+i/3);
+            arc(ink,0,0,r,start,start+1.6,color,1-p,2.4*(1-p)+.4);
+            glow(ink,r*cos(start+1.6),r*sin(start+1.6),12,i%2,1-p);
+          }
+        }
+        ink.restore();
+        continue;
+      }
       if(e.kind==='sky')mandala(p);
-      else arc(ink,0,0,(e.kind==='tap'?24:46)*out,0,TAU,e.kind==='gone'?'#ff94ce':'#a8deff',(1-p)**2*.81,1.3);
+      else arc(ink,0,0,(e.kind==='tap'?24:46)*out,0,TAU,color,(1-p)**2*.81,1.3);
       glow(ink,0,0,(1-out)*42,e.sparks[0].color,.66*(1-p));
       for(const s of e.sparks){
         const r=s.distance*out,theta=s.angle+(e.kind==='sky'?.68:.14)*p;
@@ -700,42 +889,72 @@ document.addEventListener('DOMContentLoaded', async () => {
     if(traces.length||flashes.length)illuminate();
   }
   document.addEventListener('pointermove',e=>{
-    if(simpleMode||!activeMotion()||e.pointerType!=='mouse'||e.buttons||modal.open||db.prefs.trail===false)return;
-    const t=performance.now();if(t-previousMove<11)return;previousMove=t;
-    traces.push({x:e.clientX,y:e.clientY,t,j:Math.random()*30-15,k:Math.random()*48-12,color:Math.random()>.53?1:0,h:Math.random()>.6?1.8+Math.random()*2.8:0});
+    if(pointerFx==='off'||e.pointerType!=='mouse'||e.buttons||document.hidden||dragging)return;
+    if(modal.open&&!e.target.closest('.cursorEffectOptions'))return;
+    const t=performance.now(),particle=particles[pointerFx];
+    if(t-previousMove<(particle?.interval??(pointerFx==='ripple'?82:11)))return;
+    previousMove=t;
+    let x=e.clientX,y=e.clientY;
+    if(modal.open){
+      const box=light.getBoundingClientRect();
+      x-=box.left;y-=box.top;
+    }
+    if(particle)return emitParticles(x,y,t);
+    const point={x,y,t};
+    if(pointerFx==='sparkle')Object.assign(point,{j:Math.random()*30-15,k:Math.random()*48-12,color:Math.random()>.53?1:0,h:Math.random()>.6?1.8+Math.random()*2.8:0});
+    traces.push(point);
     if(traces.length>31)traces.shift();
     illuminate();
   },{passive:true});
   document.addEventListener('click',e=>{
-    if(simpleMode||!e.detail||!activeMotion()||modal.open||!pop.hidden||e.target.closest('dialog,#pop,#searchbar,#shade'))return;
+    if(simpleMode||!e.detail||!motionActive||modal.open||!pop.hidden||e.target.closest('dialog,#pop,#searchbar,#shade'))return;
     const x=e.clientX,y=e.clientY;
-    if(e.target.closest('#hero')){
+    if(e.target.closest('#hero')&&appearance.background==='stars'&&backgroundRunning()){
       if(prevTap&&performance.now()-prevTap<330)return;
-      prevTap=performance.now();flash(x,y,'sky');shower(13,x,y+scrollY);
+      prevTap=performance.now();flash(x,y,pointerFx==='sparkle'?'sky':'tap');shower(13,x,y+scrollY);
     }else if(e.target.closest('[data-act="star"]'))flash(x,y,'star');
-    else if(e.target.closest('button,.card a'))flash(x,y);
+    else if(e.target.closest('button,.card a,#hero'))flash(x,y);
   },true);
   function anim(){
-    const on=activeMotion();
-    html.classList.toggle('still',!on);
-    if(!on||reduced.matches||document.hidden)resetCardTilt();
+    const on=backgroundRunning(),effect=simpleMode||reduced.matches?'off':appearance.cursorEffect;
+    if(simpleMode)motionActive=!reduced.matches&&db.prefs.startEffects!==false;
+    else{
+      const {cards3D,cardMotion}=appearance;
+      motionActive=on||effect!=='off'||(!reduced.matches&&cards3D&&cardMotion);
+    }
+    html.classList.toggle('still',!motionActive);
+    if(!motionActive||document.hidden)resetCardTilt();
     if(simpleMode){
       $('#almanac').title='';
       return;
     }
-    $('#almanac').title=on?'点击召唤流星雨':'';
-    const m=$('#motion');m.title=on?'暂停星空动效':'开启星空动效';m.setAttribute('aria-label',m.title);
+    const {background}=appearance;
+    html.dataset.background=background;
+    const sky=on&&background==='stars';
+    html.classList.toggle('skyMotion',sky);
+    html.classList.toggle('sceneMotion',on&&!sky&&motionVisible&&!document.hidden);
+    const nextFx=document.hidden?'off':effect;
+    daylightInk=html.classList.contains('daylight');
+    if(nextFx!==pointerFx){resetLight();pointerFx=nextFx;light.dataset.effect=nextFx}
+    $('#almanac').title=sky?'点击召唤流星雨':'';
+    const m=$('#motion');
+    m.hidden=!motionLabel();
+    m.disabled=reduced.matches;
+    m.title=reduced.matches?'系统已开启减少动态效果':(on?'暂停':'开启')+motionLabel();
+    m.setAttribute('aria-label',m.title);
     m.classList.toggle('off',!on);m.innerHTML=icon(on?'magic':'pause');
-    if(on&&motionVisible&&!document.hidden){
-      if(!raf)raf=requestAnimationFrame(frame);
-    }else{
-      cancelAnimationFrame(raf);raf=0;ctx.clearRect(0,0,cw,ch);
+    if(sky&&motionVisible&&!document.hidden){
+      if(!raf){resizeSky();raf=requestAnimationFrame(frame)}
+    }else if(raf){
+      cancelAnimationFrame(raf);raf=0;canvas.width=0;
       shoot=[];epoch=0;
+      flashes=flashes.filter(e=>e.kind!=='sky');
     }
-    if(!on||document.hidden)resetLight();
   }
-  resizeSky();
-  if(!simpleMode)new IntersectionObserver(e=>{motionVisible=e[0].isIntersecting;anim()}).observe(canvas);
+  if(!simpleMode)new IntersectionObserver(([entry])=>{
+    motionVisible=entry.isIntersecting;
+    if(html.dataset.background)anim();
+  }).observe(canvas);
   document.addEventListener('visibilitychange',()=>{tick();anim()});
   reduced.addEventListener('change',()=>{anim();updatePreviewHint()});
 
@@ -746,7 +965,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     $('#back').hidden=scrollY<440;
   }
   window.addEventListener('scroll',()=>{topState();if(Math.abs(scrollY-menuY)>5)closeMenu()},{passive:true});
-  window.addEventListener('resize',()=>{resizeSky();topState();closeMenu();if(innerWidth>940)showNavigation(false)});
+  window.addEventListener('resize',()=>{
+    if(raf)resizeSky();
+    if(light.width)resizeLight();
+    topState();closeMenu();if(innerWidth>940)showNavigation(false);
+  });
   function showNavigation(on){
     navExpanded=on;body.classList.toggle('navOpen',on);$('#shade').hidden=!on;
     if(on)$('#nav [data-act="closeNav"]').focus({preventScroll:true});
@@ -852,10 +1075,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       anim();status();closeMenu();
       return;
     }
-    applyCardSettings();
+    if(!inExtension)appearance=readAppearance(db.prefs);
+    applyAppearance();
     if(!folder(scope)&&!Object.hasOwn(pages,scope)&&scope!=='loose')scope='all';
-    html.dataset.theme=db.prefs.theme||0;
-    anim();nav();status();closeMenu();selected=-1;
+    nav();status();closeMenu();selected=-1;
     const search=isSearching(),parts=tokens();
     const recent=!search&&scope==='recent', sort=recent?'recent':db.prefs.sort;
     const grouped=!search&&sort==='hand'&&scope!=='stars';
@@ -956,7 +1179,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
   function trackCardTilt(root){
     root.addEventListener('pointermove',e=>{
-      if(!activeMotion())return;
+      if(!motionActive||document.hidden||e.pointerType==='touch'||e.buttons)return;
       const el=e.target.closest('.card,.previewCard,.quickTile');
       if(!el)return;
       if(root===groups&&db.prefs.view==='list'){
@@ -965,7 +1188,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         el.style.setProperty('--my',e.clientY-box.top+'px');
         return;
       }
-      if((root!==launchpad&&!root.dataset.cardFx)||e.pointerType==='touch'||e.buttons||reduced.matches||document.hidden)return;
+      if(root!==launchpad&&!root.hasAttribute('data-card-motion'))return;
       if(tiltCard!==el){resetCardTilt();tiltCard=el}
       tiltX=e.clientX;tiltY=e.clientY;
       if(!tiltFrame)tiltFrame=requestAnimationFrame(paintCardTilt);
@@ -1025,9 +1248,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       null,['delFolder','trash','删除文件夹',id]],at);
   }
   function showDialog(k,title,content,mode,submitText='',danger=false){
-    closeMenu();resetCardTilt();
+    closeMenu();resetCardTilt();moveLightTo();
     if(!modal.open)lastFocus=document.activeElement;
-    dialogContext=mode;refreshImport=null;
+    dialogContext=mode;refreshImport=null;refreshAppearance=null;
     modal.innerHTML=`<div class="dialogHead"><i>${icon(k)}</i><h2 id="dialogTitle">${esc(title)}</h2><button type="button" data-act="close" class="mini" title="关闭" aria-label="关闭">${icon('close')}</button></div>
       <form id="editor" autocomplete="off" novalidate>${content}<span id="err" role="alert"></span>
       ${submitText?`<div class="dialogActions"><button type="button" class="secondary" data-act="close">取消</button><button type="submit" class="${danger?'danger':'primary'}">${submitText}</button></div>`:''}</form>`;
@@ -1040,7 +1263,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     $('#err').textContent=str;if(field)$(field).focus();
     $('#err').scrollIntoView({block:'nearest'});
   }
-  modal.addEventListener('close',()=>{resetCardTilt();dialogContext='';refreshImport=null;modal.replaceChildren();if(lastFocus?.isConnected)lastFocus.focus({preventScroll:true})});
+  modal.addEventListener('close',()=>{
+    if(modal.open)return;
+    resetCardTilt();moveLightTo();
+    dialogContext='';refreshImport=null;refreshAppearance=null;modal.replaceChildren();
+    if(lastFocus?.isConnected)lastFocus.focus({preventScroll:true});
+  });
   modal.addEventListener('click',e=>{
     if(e.target!==modal||dialogContext==='loadError')return;
     const r=modal.getBoundingClientRect();
@@ -1104,7 +1332,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       const name=clean($('#name').value)||link.hostname||'本机文件';
       const old=safeURL(originalURL);
       const obj={...(b||{id:keygen(),at:Date.now(),ico:-1}),name,url:address,star:$('#pinned').checked};
-      if(old&&old.host!==link.host){obj.ico=-1;delete obj.hits;delete obj.seen}
+      if(old&&old.host!==link.host)obj.ico=-1;
+      if(old&&old.href!==link.href){delete obj.hits;delete obj.seen}
       if(usr.value.trim()){
         obj.user=usr.value.trim();obj.auto=auto.checked;
       }else{delete obj.user;delete obj.auto}
@@ -1115,7 +1344,8 @@ document.addEventListener('DOMContentLoaded', async () => {
           if(scope==='recent'||scope==='stars'&&!obj.star||folder(scope)&&scope!==place||scope==='loose'&&place)scope=place||'loose';
           q.value='';
         }
-      },(b?'书签已更新':'书签已添加')+(simpleMode||db.prefs.sort==='hand'?'':'，手动排序可查看组内位置'));
+      },!b&&simpleMode?'已添加到书签库，打开后可参与常用网站推荐':
+        (b?'书签已更新':'书签已添加')+(simpleMode||db.prefs.sort==='hand'?'':'，手动排序可查看组内位置'));
       if(!b&&!simpleMode)locate(obj.id);
     };
   }
@@ -1124,7 +1354,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const el=groups.querySelector('[data-book="'+id+'"]');
       if(!el)return;
       const r=el.getBoundingClientRect();
-      if(r.top<74||r.bottom>innerHeight-20)el.scrollIntoView({block:'center',behavior:activeMotion()?'smooth':'instant'});
+      if(r.top<74||r.bottom>innerHeight-20)el.scrollIntoView({block:'center',behavior:motionActive?'smooth':'instant'});
     });
   }
   function editFolder(f,p=''){
@@ -1277,26 +1507,35 @@ document.addEventListener('DOMContentLoaded', async () => {
     for(const b of data.items){delete b.user;delete b.auto;delete b.seen;delete b.hits}
     return data;
   }
-  const exportData=()=>withoutLocalDetails(structuredClone(db));
+  function exportData(){
+    const data=withoutLocalDetails(structuredClone(db));
+    Object.assign(data.prefs,appearance);
+    return data;
+  }
   // Package only the pristine shell and local assets, never live forms or search input.
   async function snapshot(){
     const page=shell.cloneNode(true);
     page.querySelector('#data').textContent=JSON.stringify(exportData()).replace(/</g,'\\u003c');
     if(inExtension){
-      const [css,dataJS,js,image]=await Promise.all([
+      const artwork=['sky.webp',...Object.keys(landscapes).map(name=>name+'.svg')];
+      const [css,dataJS,js,images]=await Promise.all([
         fetch('bookmark.css').then(r=>r.text()),
         fetch('bookmark-data.js').then(r=>r.text()),
         fetch('bookmark.js').then(r=>r.text()),
-        fetch('sky.webp').then(r=>r.blob())
+        Promise.all(artwork.map(async name=>{
+          const res=await fetch(name);
+          if(!res.ok)throw Error('无法读取背景图片，请重新加载插件。');
+          const image=await res.blob();
+          return new Promise((resolve,reject)=>{
+            const reader=new FileReader();
+            reader.onload=()=>resolve(reader.result);
+            reader.onerror=()=>reject(reader.error);
+            reader.readAsDataURL(image);
+          });
+        }))
       ]);
-      const art=await new Promise((resolve,reject)=>{
-        const reader=new FileReader();
-        reader.onload=()=>resolve(reader.result);
-        reader.onerror=()=>reject(reader.error);
-        reader.readAsDataURL(image);
-      });
       const style=document.createElement('style');
-      style.textContent=css.replace('sky.webp',art);
+      style.textContent=artwork.reduce((text,name,i)=>text.replace('"'+name+'"','"'+images[i]+'"'),css);
       page.querySelector('link[rel="stylesheet"]').replaceWith(style);
       page.querySelector('link[href="start-page.css"]').remove();
       page.querySelector('title').textContent=libraryTitle;
@@ -1552,33 +1791,38 @@ document.addEventListener('DOMContentLoaded', async () => {
     };
     input.click();
   }
+  function stylePicker(name,title,options,chosen){
+    return `<div class="cardStyles ${name}Options" role="radiogroup" aria-label="${title}">
+      ${Object.entries(options).map(([key,label])=>`
+        <label><input type="radio" name="${name}" value="${key}" ${key===chosen?'checked':''}>
+          <i class="swatch ${key}" aria-hidden="true"></i>${label}</label>`).join('')}
+    </div>`;
+  }
   function updatePreviewHint(){
     const hint=$('#previewHint');
     if(!hint)return;
     hint.textContent=!$('#cards3D').checked?'已关闭，使用平面卡片':
       reduced.matches?'系统已开启减少动态效果，显示静态样式':
-      !activeMotion()?'星空动效已暂停，显示静态样式':
+      !$('#cardMotion').checked?'保留立体样式，卡片不跟随鼠标倾斜':
       matchMedia('(hover: hover)').matches?'在卡片上移动鼠标，预览光影变化':'触屏下显示静态立体样式';
   }
   function showCardEffects(){
     const fromSettings=dialogContext==='settings';
-    const prefs=cardSettings();
+    const prefs={...appearance};
     const example=flattened[0]||db.items[0];
     const sample=cardContent(example)?.content||
       `<span class="badge" style="--brand:var(--ice)">${icon('magic')}</span><span class="meta"><span class="title">星屿书签</span><span class="host">我的收藏</span></span>`;
     const slider=(id,label)=>`<label class="cardSlider">${label}<input id="${id}" type="range" min="0" max="100" value="${prefs[id]}"><output for="${id}">${prefs[id]}%</output></label>`;
     showDialog('cube','3D 卡片',`
-      <label class="setting cardSwitch"><span>在卡片视图中启用 3D 特效</span><input id="cards3D" class="switch" type="checkbox" ${prefs.cards3D?'checked':''}></label>
+      <label class="setting cardSwitch"><span>启用 3D 卡片${sharedLabel}</span><input id="cards3D" class="switch" type="checkbox" ${prefs.cards3D?'checked':''}></label>
       <div id="cardPreview">
         <div class="previewCard${example?.star?' starred':''}" aria-hidden="true"><span class="cardFace">${sample}${icon('star')}</span></div>
         <p class="note" id="previewHint"></p>
       </div>
       <fieldset id="cardOptions">
         <legend>特效样式</legend>
-        <div class="cardStyles">${Object.entries(cardStyles).map(([key,label])=>`
-          <label><input type="radio" name="cardStyle" value="${key}" ${key===prefs.cardStyle?'checked':''}>
-            <i class="swatch ${key}" aria-hidden="true"></i>${label}</label>`).join('')}
-        </div>
+        ${stylePicker('cardStyle','特效样式',cardStyles,prefs.cardStyle)}
+        <label class="setting"><span>跟随鼠标倾斜</span><input id="cardMotion" class="switch" type="checkbox" ${prefs.cardMotion?'checked':''}></label>
         ${slider('cardDepth','立体强度')}
         ${slider('cardGlow','光效亮度')}
       </fieldset>
@@ -1589,6 +1833,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     trackCardTilt(preview);
     function updatePreview(){
       prefs.cards3D=$('#cards3D').checked;
+      prefs.cardMotion=$('#cardMotion').checked;
       prefs.cardStyle=form.elements.cardStyle.value;
       $('#cardOptions').disabled=!prefs.cards3D;
       for(const key of ['cardDepth','cardGlow']){
@@ -1600,20 +1845,26 @@ document.addEventListener('DOMContentLoaded', async () => {
       applyCardSettings(preview,prefs);
       updatePreviewHint();
     }
-    function saveEffects(){
-      Object.assign(db.prefs,prefs);
-      applyCardSettings();
-      persist();
+    function displayOptions(options){
+      $('#cards3D').checked=options.cards3D;
+      $('#cardMotion').checked=options.cardMotion;
+      form.elements.cardStyle.value=options.cardStyle;
+      for(const key of ['cardDepth','cardGlow']){
+        const slider=form.elements[key];
+        if(!slider.matches(':active'))slider.value=options[key];
+      }
+      updatePreview();
     }
+    refreshAppearance=()=>displayOptions(appearance);
     // Slider input only updates the preview. Commit once when the user releases it.
     form.oninput=updatePreview;
-    form.onchange=saveEffects;
+    form.onchange=({target})=>{
+      const key=target.name||target.id;
+      if(Object.hasOwn(cardDefaults,key))saveAppearance({[key]:prefs[key]});
+    };
     $('#resetEffects').onclick=()=>{
-      $('#cards3D').checked=cardDefaults.cards3D;
-      form.elements.cardStyle.value=cardDefaults.cardStyle;
-      $('#cardDepth').value=cardDefaults.cardDepth;
-      $('#cardGlow').value=cardDefaults.cardGlow;
-      updatePreview();saveEffects();
+      displayOptions(cardDefaults);
+      saveAppearance(cardDefaults);
     };
     updatePreview();
   }
@@ -1683,7 +1934,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           <input id="spaceName" maxlength="40" placeholder="仅在解锁后显示" autocomplete="off" spellcheck="false" autofocus></label>`}
       ${passwordField('newPassword',change?'新密码':'空间密码')}
       ${passwordField('repeatPassword','确认密码')}
-      <p class="note">密码至少 8 位，每个空间须使用不同的密码。请妥善保管，忘记密码将无法找回数据。</p>
+      <p class="note">密码至少 ${privateSpaces.minPasswordLength} 位，可以只用数字。每个空间的密码须不同。短密码容易被猜中，忘记密码后无法找回数据。</p>
       ${change?'<p class="note">已导出的备份仍需旧密码解密。</p>':'<p class="note">新空间从空白开始，Chrome 新收藏只进入默认空间。</p>'}
     `,'editSpace',change?'保存新密码':'创建并进入');
     onPasswordSubmit(()=>{
@@ -1807,14 +2058,18 @@ document.addEventListener('DOMContentLoaded', async () => {
       ${browserSwitch('showOnNewTab','新建标签页时打开星屿','关闭后显示 Chrome 自带页面。')}
       ${browserSwitch('simpleNewTab','使用简约模式','关闭后，新标签页打开完整书签库。')}
       ${simpleMode?spaceEntry():''}
-      <div class="sectionHeading">背景风格</div>
+      <div class="sectionHeading appearanceHeading"><span>简约页外观<small>仅当前空间</small></span></div>
       <div class="palette startPalette">${Object.entries(startPage.themes).map(([key,name])=>
         `<button type="button" class="${chosen===key?'chosen':''}" data-style="${key}" aria-pressed="${chosen===key}"><i></i>${name}</button>`).join('')}</div>
       <label class="setting"><strong>显示时间和日期</strong><input class="switch" id="startClock" type="checkbox" ${prefs.startClock!==false?'checked':''}></label>
       <label class="setting"><span><strong>轻量动效</strong><p class="note">方块悬浮、立体倾斜和柔光</p></span><input class="switch" id="startEffects" type="checkbox" ${prefs.startEffects!==false?'checked':''}></label>
       <hr class="rule">
-      <div class="sectionHeading">常用网站${simpleMode?'<button type="button" class="mini" data-act="add">添加书签</button>':''}</div>
-      <p class="note">按当前空间内从星屿打开的次数推荐，最多 12 个。访问次数相同时优先显示最近打开或添加的书签。</p>
+      <div class="sectionHeading">常用网站</div>
+      <p class="note">只显示在当前空间从星屿打开过的网站，最多 12 个。访问次数多的排在前面，次数相同则最近打开的优先。</p>
+      ${simpleMode?`<div class="startTools">
+        <button type="button" class="secondary" data-act="add">${icon('plus')}添加书签</button>
+        <button type="button" class="secondary" data-act="import">${icon('download')}导入书签</button>
+      </div>`:''}
       ${db.items.some(b=>b.hideOnStart)?'<button class="secondary wide" type="button" data-act="restoreTiles">恢复所有隐藏的方块</button>':''}
       ${simpleMode?updateEntry():'<div class="dialogActions"><button type="button" class="secondary" data-act="settings">返回设置</button></div>'}
     `,'startSettings');
@@ -1836,16 +2091,21 @@ document.addEventListener('DOMContentLoaded', async () => {
   function settings(){
     if(simpleMode)return startSettings();
     const n=db.items.filter(b=>b.seen).length;
-    const {cards3D,cardStyle}=cardSettings();
+    const {background,theme,cards3D,cardStyle,skyMotion,cursorEffect}=appearance;
     showDialog('settings','外观与设置',`
       ${browserSwitch('showOnNewTab','新建标签页时打开星屿','关闭后显示 Chrome 自带页面。右键底栏可隐藏页脚。')}
       ${inExtension?`<button type="button" class="secondary wide" data-act="startSettings">${icon('grid')}简约页设置<span class="currentStyle" id="simpleLabel">${browserPrefs.simpleNewTab?'已开启':'已关闭'}</span>${icon('next')}</button>`:''}
       ${spaceEntry()}
-      <div class="sectionHeading">星空配色</div>
-      <div class="palette">${['星海蓝','极光青','绮梦紫'].map((label,i)=>`<button type="button" data-act="palette" class="${db.prefs.theme===i?'chosen':''}" aria-pressed="${db.prefs.theme===i}" data-id="${i}"><i style="filter:hue-rotate(${[0,-35,47][i]}deg)"></i>${label}</button>`).join('')}</div>
+      <div class="sectionHeading appearanceHeading"><span>书签库外观${sharedLabel}</span>
+        <label id="skyToggle" ${motionLabel()?'':'hidden'}><span>${motionLabel()}</span><input class="switch" id="fx" type="checkbox" ${skyMotion?'checked':''}></label>
+      </div>
+      ${stylePicker('background','书签库背景',backgrounds,background)}
+      <div class="palette libraryPalette" role="group" aria-label="书签库配色">${['星海蓝','极光青','绮梦紫'].map((label,i)=>`<button type="button" data-act="palette" class="${theme===i?'chosen':''}" aria-pressed="${theme===i}" data-id="${i}"><i></i>${label}</button>`).join('')}</div>
       <button class="secondary wide" type="button" data-act="cardEffects">${icon('cube')}3D 卡片<span class="currentStyle">${cards3D?cardStyles[cardStyle]:'已关闭'}</span>${icon('next')}</button>
-      <label class="setting"><span><strong>星空动效</strong><p class="note">极光、环星轨迹与魔法星盘。点击天空可召唤流星雨</p></span><input class="switch" id="fx" type="checkbox" ${activeMotion()?'checked':''}></label>
-      <label class="setting"><span><strong>光标星尘</strong><p class="note">在星空动效开启时显示鼠标拖尾</p></span><input class="switch" id="trail" type="checkbox" ${db.prefs.trail!==false?'checked':''}></label>
+      <div class="sectionHeading pointerHeading">鼠标特效<span>在下方移动鼠标预览</span></div>
+      ${stylePicker('cursorEffect','鼠标特效',cursorStyles,cursorEffect)}
+      <p class="note motionNote">系统已开启减少动态效果，动效偏好已保留。</p>
+      <hr class="rule">
       <label class="setting"><span><strong>点击书签时另开标签页</strong><p class="note">打开网址时保留当前书签页</p></span><input class="switch" id="newTab" type="checkbox" ${!db.prefs.same?'checked':''}></label>
       ${isPrivate?'':browserSwitch('collectChrome','自动收集 Chrome 新收藏','仅收集到默认空间。两边的编辑和删除互不影响。')}
       <hr class="rule">
@@ -1856,8 +2116,29 @@ document.addEventListener('DOMContentLoaded', async () => {
       ${updateEntry()}
       ${edits.length?`<button type="button" class="secondary wide" data-act="undo">${icon('clock')}撤销上次修改</button>`:''}
     `,'settings');
-    $('#fx').onchange=e=>{db.prefs.animate=e.target.checked;persist();anim()};
-    $('#trail').onchange=e=>{db.prefs.trail=e.target.checked;if(!db.prefs.trail)traces=[];persist()};
+    refreshAppearance=()=>{
+      const form=$('#editor');
+      form.elements.background.value=appearance.background;
+      form.elements.cursorEffect.value=appearance.cursorEffect;
+      $('#skyToggle').hidden=!motionLabel();
+      $('#skyToggle span').textContent=motionLabel();
+      $('#fx').checked=appearance.skyMotion;
+      $('[data-act="cardEffects"].wide .currentStyle').textContent=appearance.cards3D?cardStyles[appearance.cardStyle]:'已关闭';
+      for(const button of all('.libraryPalette button')){
+        const chosen=Number(button.dataset.id)===appearance.theme;
+        button.classList.toggle('chosen',chosen);button.setAttribute('aria-pressed',chosen);
+      }
+    };
+    $('#fx').onchange=e=>saveAppearance({skyMotion:e.target.checked});
+    $('.backgroundOptions').onchange=e=>saveAppearance({background:e.target.value});
+    const cursorPicker=$('.cursorEffectOptions');
+    moveLightTo(cursorPicker);
+    cursorPicker.onchange=async ({target})=>{
+      const saved=await saveAppearance({cursorEffect:target.value});
+      if(!saved||!target.isConnected||!modal.open||target.value!==pointerFx)return;
+      const box=light.getBoundingClientRect(),option=target.getBoundingClientRect();
+      flash(option.left+option.width/2-box.left,option.top+option.height/2-box.top);
+    };
     $('#newTab').onchange=e=>{db.prefs.same=!e.target.checked;persist();render()};
     if(inExtension)bindBrowserPrefs();
   }
@@ -1965,7 +2246,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const gone=new Set(ids);
     const nodes=ids.map(id=>groups.querySelector('[data-book="'+id+'"]')).filter(Boolean);
     const before=new Map();
-    const moving=activeMotion()&&nodes.length;
+    const moving=motionActive&&nodes.length;
     if(moving){
       for(const node of nodes){
         for(const el of node.parentElement.children){
@@ -2020,14 +2301,20 @@ document.addEventListener('DOMContentLoaded', async () => {
     if(!['bookMenu','folderMenu','sort'].includes(act))closeMenu();
     if(act==='undo'&&modal.open)modal.close();
     switch(act){
-      case 'home':navigate('all');scrollTo({top:0,behavior:activeMotion()?'smooth':'instant'});break;
-      case 'back':scrollTo({top:0,behavior:activeMotion()?'smooth':'instant'});break;
+      case 'home':navigate('all');scrollTo({top:0,behavior:motionActive?'smooth':'instant'});break;
+      case 'back':scrollTo({top:0,behavior:motionActive?'smooth':'instant'});break;
       case 'openNav':showNavigation(true);break;
       case 'closeNav':showNavigation(false);break;
       case 'close':modal.close();break;
       case 'goto':navigate(id);break;
       case 'clear':q.value='';render();q.focus({preventScroll:true});jumpToResults();break;
-      case 'motion':db.prefs.animate=!activeMotion();persist();anim();if(activeMotion())shower(7);toast(activeMotion()?'星空动效已开启':'星空动效已暂停');break;
+      case 'motion':
+        saveAppearance({skyMotion:!appearance.skyMotion}).then(saved=>{
+          if(!saved)return;
+          if(backgroundRunning()&&appearance.background==='stars')shower(7);
+          toast(motionLabel()+(backgroundRunning()?'已开启':'已暂停'));
+        });
+        break;
       case 'settings':settings();break;
       case 'startSettings':startSettings();break;
       case 'updates':updatesDialog();break;
@@ -2042,10 +2329,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       case 'deleteSpace':deleteSpace();break;
       case 'lockSpace':lockSpace();break;
       case 'cardEffects':showCardEffects();break;
-      case 'palette':
-        db.prefs.theme=Number(id);html.dataset.theme=id;persist();
-        for(const v of all('.palette button')){v.classList.toggle('chosen',v.dataset.id===id);v.setAttribute('aria-pressed',v.dataset.id===id)}
-        break;
+      case 'palette':saveAppearance({theme:Number(id)});break;
       case 'import':showImport();break;
       case 'importFile':pickImport(anchor);break;
       case 'importChrome':prepareImport(anchor);break;

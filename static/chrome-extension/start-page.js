@@ -7,8 +7,8 @@ const startPage = (() => {
 
   function frequent(items) {
     // Sort a copy, leaving the library's manual order and folder tree intact.
-    const ranked = items.filter(b => b.hideOnStart !== true).sort((a, b) =>
-      (b.hits || 0) - (a.hits || 0) || (b.seen || 0) - (a.seen || 0) || (b.at || 0) - (a.at || 0));
+    const ranked = items.filter(b => b.hideOnStart !== true && Number.isSafeInteger(b.hits) && b.hits > 0)
+      .sort((a, b) => b.hits - a.hits || (b.seen || 0) - (a.seen || 0));
     const result = [], seen = new Set();
     for (const b of ranked) {
       const url = safeURL(b.url);
@@ -86,12 +86,7 @@ const startPage = (() => {
         <button class="tileMenu" data-act="bookMenu" data-id="${b.id}" aria-haspopup="true" aria-label="更多操作 · ${esc(name)}">${icon('more')}</button>
       </article>`;
     });
-    function action(act, glyph, label) {
-      return `<button type="button" class="quickTile tileAction" data-act="${act}">
-        <span class="tileFace">${icon(glyph)}</span><bdi>${label}</bdi></button>`;
-    }
-    if (items.length < limit) tiles.push(action('add', 'plus', '添加书签'));
-    if (!db.items.length) tiles.push(action('import', 'download', '导入书签'));
+    root.hidden = items.length === 0;
     root.innerHTML = tiles.join('');
     root.querySelectorAll('[data-book]').forEach((tile, index) => {
       const item = items[index];

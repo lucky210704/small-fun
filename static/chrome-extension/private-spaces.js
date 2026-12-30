@@ -5,6 +5,7 @@
 const privateSpaces = (() => {
   const prefix = 'privateSpace:';
   const backupFormat = 'astra-private-backup';
+  const minPasswordLength = 4;
   const encoder = new TextEncoder();
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const exclusive = work => navigator.locks.request('astra-library', work);
@@ -172,7 +173,9 @@ const privateSpaces = (() => {
   }
 
   async function newCredentials(password) {
-    if (!password.trim() || Array.from(password).length < 8) throw Error('请设置至少 8 位的密码。');
+    if (!password.trim() || Array.from(password).length < minPasswordLength) {
+      throw Error(`请设置至少 ${minPasswordLength} 位的密码。`);
+    }
     if (await find(password)) throw Error('请使用与所有空间不同的新密码。');
     const salt = encode(random(16));
     return { salt, raw: await derive(password, salt) };
@@ -238,6 +241,6 @@ const privateSpaces = (() => {
 
   return {
     init, withCurrentLibrary, matchesSession, enter, create, changePassword, remove, lock,
-    backup, restore, backupFormat, get name() { return current?.name; }
+    backup, restore, backupFormat, minPasswordLength, get name() { return current?.name; }
   };
 })();
