@@ -1,7 +1,6 @@
 'use strict';
 document.addEventListener('DOMContentLoaded', async () => {
   const inExtension=location.protocol==='chrome-extension:';
-  const libraryTitle='星屿 · 我的书签';
   // Chrome's new-tab override is fixed in the manifest. Resolve its preference
   // before starting the library. The toolbar opens bookmark.html without a query.
   let newTabFailed=false,simpleMode=false;
@@ -18,10 +17,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
       }
     }catch{newTabFailed=true}
-  }else{
-    document.title=libraryTitle;
-    const favicon=document.querySelector('link[rel="icon"]');
-    if(favicon)favicon.href='icons/icon48.png';
   }
   const shell=document.documentElement.cloneNode(true);
   const $ = s => document.querySelector(s);
@@ -1538,7 +1533,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       style.textContent=artwork.reduce((text,name,i)=>text.replace('"'+name+'"','"'+images[i]+'"'),css);
       page.querySelector('link[rel="stylesheet"]').replaceWith(style);
       page.querySelector('link[href="start-page.css"]').remove();
-      page.querySelector('title').textContent=libraryTitle;
+      page.querySelector('title').textContent='星屿 · 我的书签';
       page.querySelector('link[rel="icon"]').remove();
       page.querySelector('script[src="chrome-bookmarks.js"]').remove();
       page.querySelector('script[src="private-spaces.js"]').remove();
@@ -1973,6 +1968,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   const updateEntry=()=>inExtension?`<button type="button" class="secondary wide" data-act="updates">
     ${icon('download')}版本更新<span class="currentStyle" id="versionLabel"></span>${icon('next')}</button>`:'';
 
+  // Keep the text of links in externally written release notes.
+  function updateNotes(value){
+    if(typeof value!=='string')return '';
+    return value.replace(/\[([^\]\r\n]+)\]\(https?:\/\/[^\s)]*github[^\s)]*\)/gi,'$1')
+      .replace(/https?:\/\/\S*github\S*/gi,'').replace(/github/gi,'更新服务').trim();
+  }
   function showUpdateState(state){
     updateState=state||{};
     const installed=chrome.runtime.getManifest().version;
@@ -1985,8 +1986,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     $('#lastCheck').textContent='当前版本 v'+installed+(when?' · 上次检查 '+when:'');
     $('#releaseInfo').textContent=available?'发现新版本 v'+updateState.version:
       current&&!updateState.error?'已是最新版本':current?'检查未完成':'尚未检查更新';
-    $('#releaseError').textContent=current?updateState.error||'':'';
-    $('#releaseNotes').textContent=available?updateState.notes||'':'';
+    const error=current?updateState.error||'':'';
+    $('#releaseError').textContent=/github/i.test(error)?'上次检查未完成，请重新检查。':error;
+    $('#releaseNotes').textContent=available?updateNotes(updateState.notes):'';
     const status=updateState.download?.status;
     const message={
       in_progress:'正在下载，请在浏览器下载记录中查看进度。',
@@ -2000,8 +2002,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     $('#downloadUpdate').className=status==='complete'?'secondary':'primary';
     $('#showUpdate').hidden=!available||status!=='complete';
     $('#installHint').hidden=!available;
+    const activeDownload=status==='complete'||status==='in_progress'?updateState.download:null;
+    const packaged=activeDownload?.packaged??!!updateState.asset;
     $('#installHint').textContent=(message[status]||'')+
-      '解压后，将'+(updateState.asset?'插件':' static/chrome-extension ')+'目录里的文件覆盖到原插件目录，再到扩展程序管理页点「重新加载」。请勿卸载原插件。';
+      '解压后，将'+(packaged?'包含 manifest.json 的':' static/chrome-extension ')+'目录里的文件覆盖到原插件目录，再到扩展程序管理页点「重新加载」。请勿卸载原插件。';
   }
   function updatesDialog(){
     showDialog('download','版本更新',`
@@ -2014,7 +2018,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         <button type="button" id="showUpdate" class="primary" hidden>显示安装包</button>
       </div>
       <hr class="rule">
-      ${browserSwitch('autoCheckUpdates','自动检查更新','每天从 GitHub 检查一次正式版，不发送书签数据。')}
+      ${browserSwitch('autoCheckUpdates','自动检查更新','每天检查一次新版本，不发送书签数据。')}
       ${browserSwitch('autoDownloadUpdates','自动下载新版 ZIP','每个新版本自动下载一次，安装需手动覆盖文件。')}
       <div class="dialogActions"><button type="button" class="secondary" data-act="settings">返回设置</button></div>
     `,'updates');
